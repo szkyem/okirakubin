@@ -1,6 +1,7 @@
 ﻿const OKIRAKUBIN_SHARED_TOKEN = "okirakubin_drive_folder_20260527_K7mQp9xR2vL8sT4nY6bF";
 
 const OKIRAKUBIN_TEMP_LABEL_FOLDER_ID = "17tUIUddSseVdkAOcx1hLnNCwXi_HsL6r";
+const OKIRAKUBIN_PRINT_LABEL_FOLDER_ID = "1AugIZZDUKlQDcXpD5CZLrYogOQudjlUq";
 
 function doGet(e) {
   try {
@@ -77,6 +78,10 @@ function routeAction_(body, requireToken) {
 
   if (action === "backupTemporaryLabel") {
     return handleBackupTemporaryLabel_(body);
+  }
+
+  if (action === "savePrintLabel") {
+    return savePrintLabel_(body);
   }
 
   if (action === "discordNotify") {
@@ -429,6 +434,37 @@ function handleDiscordNotifyDriveFile_(body) {
       error: "Failed to load temporary label file. " + (error && error.message ? error.message : String(error))
     });
   }
+}
+
+function savePrintLabel_(body) {
+  const name = String(body.fileName || "");
+  const member = sanitizeName_(String(body.memberFolder || ""));
+  const requestId = normalizeRequestId_(body.requestId || "");
+  const bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
+  if (!/\.pdf$/i.test(name) || !member || !requestId || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
+    return json_({ ok: false, error: "印刷用PDFの保存情報が不足しています。" });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const root = DriveApp.getFolderById(OKIRAKUBIN_PRINT_LABEL_FOLDER_ID);
+    const date = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+    const folder = getOrCreatePrintLabelFolder_(getOrCreatePrintLabelFolder_(root, date), member);
+    const files = folder.getFilesByName(name);
+    while (files.hasNext()) {
+      const existing = files.next();
+      if (existing.getDescription() === requestId) return json_({ ok: true });
+    }
+    folder.createFile(Utilities.newBlob(bytes, "application/pdf", name)).setDescription(requestId);
+    return json_({ ok: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getOrCreatePrintLabelFolder_(parent, name) {
+  const matches = parent.getFoldersByName(name);
+  return matches.hasNext() ? matches.next() : parent.createFolder(name);
 }
 
 function handleBackupTemporaryLabel_(body) {

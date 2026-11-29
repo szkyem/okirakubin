@@ -5518,7 +5518,26 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
     fileBase64: imageBase64
   };
   const safeRequestId = requestId || gasRequestId("discord_label");
-  const [discordOutcome, backupOutcome] = await Promise.allSettled([
+  const printSave = async () => {
+    if (requestType !== "海外発送" || !/\.pdf$/i.test(file.name)) return;
+    try {
+      const { buildPrintLabel } = await import("./print-shipping-label.js");
+      const printFile = await buildPrintLabel(file);
+      const profile = memberProfileCache;
+      const memberFolder = [profile.managementNumber || dataUid(), profile.adminDisplayName || profile.name].filter(Boolean).join("_");
+      const saved = await callGasJson("savePrintLabel", {
+        fileName: printFile.name,
+        fileBase64: await fileToBase64(printFile),
+        memberFolder,
+        requestId: `print_${safeRequestId}`
+      }, { maxAttempts: 3, retryDelayMs: 3000 });
+      if (!saved?.ok) throw new Error(saved?.error || "印刷用PDFを保存できませんでした。");
+    } catch (error) {
+      console.error("印刷用PDFの保存に失敗しました。", error);
+      return "印刷用PDFを保存できませんでした。";
+    }
+  };
+  const [discordOutcome, backupOutcome, printOutcome] = await Promise.allSettled([
     callGasJson("discordNotifyFile", {
       ...commonFilePayload,
     webhookUrl: labelWebhookUrl,
@@ -5528,14 +5547,16 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
     callGasJson("backupTemporaryLabel", {
       ...commonFilePayload,
       requestId: `backup_${safeRequestId}`
-    }, { maxAttempts: 3, retryDelayMs: 3000 })
+    }, { maxAttempts: 3, retryDelayMs: 3000 }),
+    printSave()
   ]);
 
   const result = discordOutcome.status === "fulfilled" ? discordOutcome.value : null;
   const backupResult = backupOutcome.status === "fulfilled" ? backupOutcome.value : null;
-  const backupError = backupOutcome.status === "rejected"
+  const temporaryBackupError = backupOutcome.status === "rejected"
     ? (backupOutcome.reason?.message || String(backupOutcome.reason || "Google Driveへの一時保存に失敗しました。"))
     : backupResult?.ok ? "" : (backupResult?.error || "Google Driveへの一時保存に失敗しました。");
+  const backupError = [temporaryBackupError, printOutcome.value].filter(Boolean).join(" ");
 
   if (!result?.ok) {
     const discordError = discordOutcome.status === "rejected"
