@@ -323,7 +323,13 @@ function uniqueRecords_(records) {
 function handleDiscordNotifyFile_(body) {
   const requestId = normalizeRequestId_(body.requestId || "");
   const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(5000)) {
+    return json_({
+      ok: false, status: 423, retryable: true, retryAfter: 5,
+      error: "Discord送信の順番待ちです。",
+      requestId: requestId
+    });
+  }
 
   try {
     const sent = discordRequestStatus_(requestId);
@@ -370,7 +376,7 @@ function handleDiscordNotifyFile_(body) {
         });
       } catch (error) {
         lastStatus = 0;
-        lastFetchError = error && error.message ? error.message : String(error);
+        lastFetchError = "Discordとの通信に失敗しました。";
         if (attempt < maxAttempts - 1) {
           Utilities.sleep(2000 * (attempt + 1));
           continue;
@@ -387,11 +393,14 @@ function handleDiscordNotifyFile_(body) {
       }
 
       const retryableStatus = lastStatus === 408 || lastStatus === 409 || lastStatus === 425 || lastStatus === 429 || lastStatus >= 500;
-      if (retryableStatus && attempt < maxAttempts - 1) {
+      if (retryableStatus) {
         const retryAfter = lastStatus === 429 ? discordRetryAfterSeconds_(res, lastText, attempt) : (attempt + 1) * 2;
         lastRetryAfter = retryAfter;
-        Utilities.sleep(Math.min(Math.ceil(retryAfter * 1000), 120000));
-        continue;
+        // 混雑時はロックを解放してから呼び出し元で再試行する。
+        if (lastStatus !== 429 && attempt < maxAttempts - 1) {
+          Utilities.sleep(Math.ceil(retryAfter * 1000));
+          continue;
+        }
       }
 
       break;
@@ -400,6 +409,7 @@ function handleDiscordNotifyFile_(body) {
     return json_({
       ok: false,
       status: lastStatus,
+      requestId: requestId,
       retryAfter: lastRetryAfter,
       retryable: lastStatus === 0 || lastStatus === 408 || lastStatus === 409 || lastStatus === 425 || lastStatus === 429 || lastStatus >= 500,
       error: "Discord file notification failed. status=" + lastStatus

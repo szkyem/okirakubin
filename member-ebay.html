@@ -5306,6 +5306,7 @@ async function callGasJson(action, payload = {}, options = {}) {
 
   const shouldRetryResult = (result, responseStatus) => {
     if (!result || result.ok !== false) return false;
+    if (result.retryable === true) return true;
     const status = Number(result.status || responseStatus || 0);
     const errorText = String(result.error || "").toLowerCase();
     return status === 408
