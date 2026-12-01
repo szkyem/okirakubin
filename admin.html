@@ -1335,6 +1335,7 @@
           <input id="invoiceMonthInput" type="month" />
         </label>
         <button class="primary-btn" onclick="createInvoicesForMonth()">全会員の請求書作成</button>
+        <button class="secondary-btn" onclick="createInvoicesForMonth(this)">選択した会員の請求書を更新</button>
         <button id="invoiceLockBtn" class="secondary-btn" type="button" onclick="toggleInvoiceMonthLock()">請求をロック</button>
         <span id="invoiceLockStatus" class="invoice-lock-status">編集可能</span>
       </div>
@@ -1389,6 +1390,7 @@
           <thead>
             <tr>
               <th>受領済み</th>
+              <th>更新対象</th>
               <th>対象月</th>
               <th>管理番号</th>
               <th>会員</th>
@@ -4526,6 +4528,7 @@
           targetMonth: value?.targetMonth || "",
           amount: feeValue(value?.amount),
           note: value?.note || "",
+          taxable: value?.taxable !== false,
           createdAt: value?.createdAt || 0,
           updatedAt: value?.updatedAt || 0
         }))
@@ -5021,6 +5024,12 @@
             金額
             <input name="amount" type="number" step="1" value="${escapeAttr(hasValue(adjustment.amount) ? adjustment.amount : "")}" placeholder="例：500 / -500" required />
           </label>
+          <label>消費税区分
+            <select name="productAdjustmentTaxable">
+              <option value="true" ${adjustment.taxable !== false ? "selected" : ""}>課税（10％）</option>
+              <option value="false" ${adjustment.taxable === false ? "selected" : ""}>課税対象外（立替金など）</option>
+            </select>
+          </label>
 
           <label class="full">
             メモ
@@ -5328,6 +5337,7 @@
             title: getFormValue(formData, "title"),
             targetMonth: getFormValue(formData, "targetMonth"),
             amount,
+            taxable: getFormValue(formData, "productAdjustmentTaxable") !== "false",
             note: getFormValue(formData, "note"),
             createdAt: activeEdit.adjustmentId
               ? findProduct(activeEdit.uid, activeEdit.productId)?.billingAdjustments?.[activeEdit.adjustmentId]?.createdAt || now
@@ -5987,7 +5997,7 @@
       if (invoiceNetSalesTotal) invoiceNetSalesTotal.textContent = `${yen(netSalesTotal)}円`;
 
       if (!invoices.length) {
-        invoiceListBody.innerHTML = `<tr><td colspan="15"><div class="empty">対象月の請求対象はありません。</div></td></tr>`;
+        invoiceListBody.innerHTML = `<tr><td colspan="16"><div class="empty">対象月の請求対象はありません。</div></td></tr>`;
         return;
       }
 
@@ -6004,6 +6014,7 @@
             <td>
               ${invoice.isPreview ? "-" : `<input class="invoice-received-check" type="checkbox" aria-label="受領済み" ${invoice.received === true ? "checked" : ""} onchange="setInvoiceReceived('${escapeAttr(invoice.uid)}','${escapeAttr(invoice.month)}',this.checked)">`}
             </td>
+            <td><input type="checkbox" data-invoice-update-uid="${escapeAttr(invoice.uid)}" aria-label="この会員の請求書を更新" ${monthLocked ? "disabled" : ""} /></td>
             <td>${escapeHtml(invoice.month || "-")}</td>
             <td>${escapeHtml(invoice.managementNumber || "-")}</td>
             <td>
@@ -6143,7 +6154,7 @@
       if (bankInfoInput) bankInfoInput.value = companyInfoCache.bankText || "";
     }
 
-    async function createInvoicesForMonth() {
+    async function createInvoicesForMonth(selectionButton = null) {
       hideError(appError);
 
       const month = invoiceMonthInput.value;
@@ -6154,7 +6165,13 @@
       }
       if (!ensureInvoiceMonthUnlocked(month, "請求書作成")) return;
 
-      const existingCount = membersCache.filter((member) => invoicesCache?.[member.uid]?.[month]).length;
+      const selected = new Set(Array.from(invoiceListBody.querySelectorAll("[data-invoice-update-uid]:checked"), (input) => input.dataset.invoiceUpdateUid));
+      const targetMembers = selectionButton ? membersCache.filter((member) => selected.has(member.uid)) : membersCache;
+      if (selectionButton && !targetMembers.length) {
+        showError(appError, "更新対象の会員を選択してください。");
+        return;
+      }
+      const existingCount = targetMembers.filter((member) => invoicesCache?.[member.uid]?.[month]).length;
       const shouldRecreate = existingCount > 0;
 
       if (shouldRecreate && !confirm(`${month} \u306e\u8acb\u6c42\u66f8\u306f\u65e2\u306b ${existingCount} \u4ef6\u4f5c\u6210\u3055\u308c\u3066\u3044\u307e\u3059\u3002\u73fe\u5728\u306e\u5546\u54c1\u60c5\u5831\u3067\u518d\u4f5c\u6210\u3057\u3001\u4f5c\u6210\u65e5\u3082\u4eca\u65e5\u306e\u65e5\u4ed8\u306b\u66f4\u65b0\u3057\u307e\u3059\u304b\uff1f`)) {
@@ -6165,7 +6182,7 @@
         let createdCount = 0;
         const skippedMembers = [];
 
-        for (const member of membersCache) {
+        for (const member of targetMembers) {
           const created = await createInvoiceForMember(member, month, false, { forceRecreate: shouldRecreate });
           if (created) createdCount++;
           else skippedMembers.push(member.adminDisplayName || member.name || member.email || member.uid);
@@ -6177,6 +6194,7 @@
         }
 
         await loadAllData();
+        invoiceMonthInput.value = month;
         setMainTab("invoices");
 
         // \u8acb\u6c42\u5bfe\u8c61\u304c\u306a\u304f\u4f5c\u6210\u3055\u308c\u306a\u304b\u3063\u305f\u4f1a\u54e1\u3092\u660e\u793a\uff08\u8acb\u6c42\u6f0f\u308c\u306e\u898b\u843d\u3068\u3057\u9632\u6b62\uff09
@@ -6715,7 +6733,7 @@ function buildInvoiceItems(member, month) {
         .filter((adjustment) => adjustment.targetMonth === month);
       const adjustmentFee = billingAdjustments.reduce((sum, adjustment) => sum + feeValue(adjustment.amount), 0);
       const adjustmentText = billingAdjustments.map((adjustment) => {
-        const title = adjustment.title || "調整";
+        const title = (adjustment.title || "調整") + (adjustment.taxable === false ? "（課税対象外）" : "");
         const amount = feeValue(adjustment.amount);
         const note = adjustment.note ? `：${adjustment.note}` : "";
         return `${title} ${amount >= 0 ? "+" : ""}${yen(amount)}円${note}`;
@@ -6969,10 +6987,10 @@ function firstInvoiceDate(item) {
       const companyText = companyInfoCache.companyText || "お気楽便\n会社情報を設定してください";
       const bankText = companyInfoCache.bankText || "振込先情報を設定してください";
       const detailRows = buildPdfInvoiceRows(items, invoice);
-      const nonTaxableAmount = detailRows.filter((row) => row.taxable === false).reduce((sum, row) => sum + feeValue(row.total), 0);
+      const nonTaxableAmount = detailRows.reduce((sum, row) => sum + feeValue(row.taxable === false ? row.total : row.nonTaxableAdjustment), 0);
       const detailTotalAmount = detailRows.reduce((sum, row) => sum + feeValue(row.total), 0);
       const taxableGrossAmount = detailTotalAmount === billedAmount
-        ? detailRows.filter((row) => row.taxable !== false).reduce((sum, row) => sum + feeValue(row.total), 0)
+        ? detailTotalAmount - nonTaxableAmount
         : billedAmount - nonTaxableAmount;
       const taxableAmount = Math.floor(taxableGrossAmount / 1.1);
       const taxAmount = taxableGrossAmount - taxableAmount;
@@ -7092,7 +7110,7 @@ function firstInvoiceDate(item) {
                     <td class="num">${yen(taxAmount)}</td>
                   </tr>
                   <tr>
-                    <td>非課税</td>
+                    <td>非課税・課税対象外</td>
                     <td class="num">${yen(nonTaxableAmount)}</td>
                     <td class="num">0</td>
                   </tr>
@@ -7155,6 +7173,7 @@ function firstInvoiceDate(item) {
             hasAdjustment,
             adjustmentFee,
             total: inspectionFee + shippingWorkFee + shippingFee + adjustmentFee,
+            nonTaxableAdjustment: Object.values(item.adjustments || {}).reduce((sum, entry) => sum + (entry?.taxable === false ? feeValue(entry.amount) : 0), 0),
             taxable: true,
             note: noteParts.join(" / ")
           };

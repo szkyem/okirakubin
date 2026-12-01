@@ -3579,10 +3579,10 @@ window.downloadInvoicePdf = function(month) {
   const companyText = companyInfoCache.companyText || "お気楽便\n会社情報を設定してください";
   const bankText = companyInfoCache.bankText || "振込先情報を設定してください";
   const detailRows = buildPdfInvoiceRows(items, invoice);
-  const nonTaxableAmount = detailRows.filter((row) => row.taxable === false).reduce((sum, row) => sum + feeValue(row.total), 0);
+  const nonTaxableAmount = detailRows.reduce((sum, row) => sum + feeValue(row.taxable === false ? row.total : row.nonTaxableAdjustment), 0);
   const detailTotalAmount = detailRows.reduce((sum, row) => sum + feeValue(row.total), 0);
   const taxableGrossAmount = detailTotalAmount === billedAmount
-    ? detailRows.filter((row) => row.taxable !== false).reduce((sum, row) => sum + feeValue(row.total), 0)
+    ? detailTotalAmount - nonTaxableAmount
     : billedAmount - nonTaxableAmount;
   const taxableAmount = Math.floor(taxableGrossAmount / 1.1);
   const taxAmount = taxableGrossAmount - taxableAmount;
@@ -3702,7 +3702,7 @@ window.downloadInvoicePdf = function(month) {
                 <td class="num">${yen(taxAmount)}</td>
               </tr>
               <tr>
-                <td>非課税</td>
+                <td>非課税・課税対象外</td>
                 <td class="num">${yen(nonTaxableAmount)}</td>
                 <td class="num">0</td>
               </tr>
@@ -3777,6 +3777,7 @@ function buildPdfInvoiceRows(items, invoice = {}) {
         hasAdjustment,
         adjustmentFee,
         total: inspectionFee + shippingWorkFee + shippingFee + adjustmentFee,
+        nonTaxableAdjustment: Object.values(item.adjustments || {}).reduce((sum, entry) => sum + (entry?.taxable === false ? feeValue(entry.amount) : 0), 0),
         taxable: true,
         note: noteParts.join(" / ")
       };
