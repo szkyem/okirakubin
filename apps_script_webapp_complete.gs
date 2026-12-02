@@ -96,6 +96,10 @@ function routeAction_(body, requireToken) {
     return handleCreateDriveFolder_(body);
   }
 
+  if (action === "checkProductPhotoFolders" && requireToken) {
+    return checkProductPhotoFolders_(body);
+  }
+
   if (action === "exportInspectionResultsToSheet") {
     return handleExportInspectionResultsToSheet_(body);
   }
@@ -114,6 +118,64 @@ function parseBody_(e) {
     return Object.assign({}, params, body);
   } catch (error) {
     throw new Error("Failed to parse JSON body.");
+  }
+}
+
+function checkProductPhotoFolders_(body) {
+  const actor = String(body.actorUid || "");
+  const member = String(body.memberUid || "");
+  const token = String(body.idToken || "");
+  const validKey = (key) => /^[A-Za-z0-9_-]{1,128}$/.test(key);
+  if (!token || !validKey(actor) || !validKey(member) || !Array.isArray(body.productIds) || body.productIds.length > 15) {
+    return json_({ ok: false, error: "Invalid photo check request." });
+  }
+
+  const database = "https://okirakubin-manager-default-rtdb.asia-southeast1.firebasedatabase.app";
+  const read = (path) => {
+    const response = UrlFetchApp.fetch(database + "/" + path + ".json?auth=" + encodeURIComponent(token), {
+      muteHttpExceptions: true
+    });
+    if (response.getResponseCode() !== 200) return null;
+    return JSON.parse(response.getContentText());
+  };
+  try {
+    const account = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI", {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify({ idToken: token }),
+      muteHttpExceptions: true
+    });
+    if (account.getResponseCode() !== 200
+      || JSON.parse(account.getContentText()).users?.[0]?.localId !== actor
+      || !read("admins/" + actor)) {
+      return json_({ ok: false, error: "Administrator access required." });
+    }
+    const results = body.productIds.filter(validKey).map((id) => {
+      const url = read("products/" + member + "/" + id + "/photoUrl");
+      const folderId = /^https:\/\/drive\.google\.com\//i.test(String(url || "")) ? extractFolderId_(url) : "";
+      if (!folderId) return { id, url, unavailable: true };
+      try {
+        const resourceKey = String(url).match(/[?&]resourcekey=([A-Za-z0-9_-]+)/i);
+        const folder = resourceKey ? DriveApp.getFolderByIdAndResourceKey(folderId, resourceKey[1]) : DriveApp.getFolderById(folderId);
+        const files = folder.getFiles();
+        let count = 0;
+        let bytes = 0;
+        while (files.hasNext()) {
+          const file = files.next();
+          if (file.isTrashed() || !file.getMimeType().startsWith("image/")) continue;
+          const size = file.getSize();
+          if (size <= 0) continue;
+          count++;
+          bytes += size;
+        }
+        return { id, url, count, bytes };
+      } catch (error) {
+        return { id, url, unavailable: true };
+      }
+    });
+    return json_({ ok: true, results });
+  } catch (error) {
+    return json_({ ok: false, error: "Photo folder check failed." });
   }
 }
 
