@@ -3,6 +3,7 @@ let checking = false;
 
 function formatPhotoFolder(value) {
   if (!value) return "未確認";
+  if (value.errorLabel) return value.errorLabel;
   if (value.unavailable) return "確認不可";
   if (!value.count) return "写真なし（0枚）";
   const size = value.bytes < 1024
@@ -38,15 +39,24 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
   checking = true;
   try {
     const idToken = await user.getIdToken();
-    for (let offset = 0; offset < pending.length; offset += 15) {
-      const batch = pending.slice(offset, offset + 15).filter((cell) => container.contains(cell));
+    for (let offset = 0; offset < pending.length; offset += 5) {
+      const batch = pending.slice(offset, offset + 5).filter((cell) => container.contains(cell));
       if (!batch.length) continue;
+      batch.forEach((cell) => { cell.textContent = "確認中…"; });
       const response = await callGasJson("checkProductPhotoFolders", {
         actorUid: user.uid,
         memberUid,
         idToken,
         productIds: batch.map((cell) => cell.dataset.photoProductId)
-      });
+      }, { maxAttempts: 1, signal: AbortSignal.timeout(30000) });
+      if (!response?.ok) {
+        const reason = String(response?.error || "");
+        const error = new Error("Photo folder request failed");
+        error.photoLabel = /unsupported GAS action/i.test(reason) ? "確認不可（Apps Script未更新）"
+          : /Administrator access required|token mismatch/i.test(reason) ? "確認不可（認証エラー）"
+          : "確認不可（Apps Script応答エラー）";
+        throw error;
+      }
       const byId = new Map((response.results || []).map((result) => [result.id, result]));
       for (const cell of batch) {
         const result = byId.get(cell.dataset.photoProductId);
@@ -55,10 +65,13 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
         cell.textContent = formatPhotoFolder(value);
       }
     }
-  } catch {
+  } catch (error) {
+    const errorLabel = error.photoLabel || (error.name === "TimeoutError"
+      ? "確認不可（応答待ちタイムアウト）" : "確認不可（通信エラー）");
     for (const cell of pending) {
-      results.set(keyFor(cell), { unavailable: true, checkedAt: Date.now() });
-      cell.textContent = "確認不可";
+      if (results.get(keyFor(cell))?.count) continue;
+      results.set(keyFor(cell), { errorLabel, checkedAt: Date.now() });
+      cell.textContent = errorLabel;
     }
   } finally {
     checking = false;

@@ -3626,6 +3626,7 @@
         try {
           response = await fetch(GAS_WEB_APP_URL, {
             method: "POST",
+            signal: options.signal,
             body: JSON.stringify({
               ...payload,
               action,
