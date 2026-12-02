@@ -917,11 +917,10 @@ function notifyDescriptionGenerator_(webhookUrl, payload) {
     const response = UrlFetchApp.fetch(webhookUrl, {
       method: "post",
       contentType: "application/json",
-      payload: JSON.stringify({
+      payload: JSON.stringify(Object.assign({
         action: "generateOkirakubinDescriptions",
-        source: "okirakubin",
-        ...payload
-      }),
+        source: "okirakubin"
+      }, payload)),
       muteHttpExceptions: true
     });
     const status = response.getResponseCode();
