@@ -14,6 +14,13 @@ function formatPhotoFolder(value) {
   return `${value.count}枚・${size}${value.saveFailed ? "（結果の保存に失敗）" : ""}`;
 }
 
+function showPhotoFolderStatus(cell, value) {
+  cell.textContent = formatPhotoFolder(value);
+  const empty = value?.count === 0 && !value.unavailable && !value.errorLabel;
+  cell.style.backgroundColor = empty ? "#fef3c7" : "";
+  cell.style.color = empty ? "#78350f" : "";
+}
+
 export function photoFolderCell(product, escapeAttr) {
   const url = String(product.photoUrl || "").trim();
   const saved = product.photoFolderStatus;
@@ -32,7 +39,7 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
   const keyFor = (cell) => JSON.stringify([user.uid, memberUid, cell.dataset.photoProductId, cell.dataset.photoFolderUrl]);
   const pending = cells.filter((cell) => {
     const value = results.get(keyFor(cell));
-    cell.textContent = formatPhotoFolder(value);
+    showPhotoFolderStatus(cell, value);
     return !value?.count && (!value || Date.now() - value.checkedAt >= 60000);
   });
   if (!pending.length) return;
@@ -42,7 +49,9 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
     for (let offset = 0; offset < pending.length; offset += 5) {
       const batch = pending.slice(offset, offset + 5).filter((cell) => container.contains(cell));
       if (!batch.length) continue;
-      batch.forEach((cell) => { cell.textContent = "確認中…"; });
+      batch.forEach((cell) => {
+        if (results.get(keyFor(cell))?.count !== 0) cell.textContent = "確認中…";
+      });
       const response = await callGasJson("checkProductPhotoFolders", {
         actorUid: user.uid,
         memberUid,
@@ -62,7 +71,7 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
         const result = byId.get(cell.dataset.photoProductId);
         const value = result?.url === cell.dataset.photoFolderUrl ? result : { unavailable: true };
         results.set(keyFor(cell), { ...value, checkedAt: Date.now() });
-        cell.textContent = formatPhotoFolder(value);
+        showPhotoFolderStatus(cell, value);
       }
     }
   } catch (error) {
@@ -71,7 +80,7 @@ export async function refreshPhotoFolders(container, memberUid, user, callGasJso
     for (const cell of pending) {
       if (results.get(keyFor(cell))?.count) continue;
       results.set(keyFor(cell), { errorLabel, checkedAt: Date.now() });
-      cell.textContent = errorLabel;
+      showPhotoFolderStatus(cell, { errorLabel });
     }
   } finally {
     checking = false;
