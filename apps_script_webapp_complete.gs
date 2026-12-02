@@ -145,16 +145,18 @@ function checkProductPhotoFolders_(body) {
       payload: JSON.stringify({ idToken: token }),
       muteHttpExceptions: true
     });
-    if (account.getResponseCode() !== 200
-      || JSON.parse(account.getContentText()).users?.[0]?.localId !== actor
-      || !read("admins/" + actor)) {
+    if (account.getResponseCode() !== 200) {
+      return json_({ ok: false, error: "Administrator access required." });
+    }
+    const accounts = JSON.parse(account.getContentText()).users || [];
+    if (!accounts[0] || accounts[0].localId !== actor || !read("admins/" + actor)) {
       return json_({ ok: false, error: "Administrator access required." });
     }
     const results = body.productIds.filter(validKey).map((id) => {
       const productPath = "products/" + member + "/" + id;
       const url = String(read(productPath + "/photoUrl") || "").trim();
       const saved = read(productPath + "/photoFolderStatus");
-      if (saved?.url === url && saved.count > 0 && saved.bytes > 0) {
+      if (saved && saved.url === url && saved.count > 0 && saved.bytes > 0) {
         return { id, url, count: saved.count, bytes: saved.bytes };
       }
       const folderId = /^https:\/\/drive\.google\.com\//i.test(String(url || "")) ? extractFolderId_(url) : "";
