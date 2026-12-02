@@ -151,7 +151,12 @@ function checkProductPhotoFolders_(body) {
       return json_({ ok: false, error: "Administrator access required." });
     }
     const results = body.productIds.filter(validKey).map((id) => {
-      const url = read("products/" + member + "/" + id + "/photoUrl");
+      const productPath = "products/" + member + "/" + id;
+      const url = String(read(productPath + "/photoUrl") || "").trim();
+      const saved = read(productPath + "/photoFolderStatus");
+      if (saved?.url === url && saved.count > 0 && saved.bytes > 0) {
+        return { id, url, count: saved.count, bytes: saved.bytes };
+      }
       const folderId = /^https:\/\/drive\.google\.com\//i.test(String(url || "")) ? extractFolderId_(url) : "";
       if (!folderId) return { id, url, unavailable: true };
       try {
@@ -167,6 +172,16 @@ function checkProductPhotoFolders_(body) {
           if (size <= 0) continue;
           count++;
           bytes += size;
+        }
+        if (count > 0) {
+          const record = { url, count, bytes, checkedAt: Date.now() };
+          const response = UrlFetchApp.fetch(database + "/" + productPath + "/photoFolderStatus.json?auth=" + encodeURIComponent(token), {
+            method: "put",
+            contentType: "application/json",
+            payload: JSON.stringify(record),
+            muteHttpExceptions: true
+          });
+          if (response.getResponseCode() !== 200) return { id, url, count, bytes, saveFailed: true };
         }
         return { id, url, count, bytes };
       } catch (error) {
