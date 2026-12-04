@@ -4377,6 +4377,8 @@
 
             <div class="info-label">ナンバリング</div>
             <div class="info-value">${escapeHtml(product.numbering || "-")}</div>
+            <div class="info-label">保管場所</div>
+            <div class="info-value">${escapeHtml(product.storageLocation || "－")}</div>
           </div>
         </div>
 
@@ -5436,6 +5438,9 @@
             [`products/${activeEdit.uid}/${activeEdit.productId}/optionCommentReviewedBy`]: optionComment ? currentUser?.uid || "" : "",
             [`products/${activeEdit.uid}/${activeEdit.productId}/expectedSize`]: getFormValue(formData, "expectedSize"),
             [`products/${activeEdit.uid}/${activeEdit.productId}/storageLocation`]: getFormValue(formData, "storageLocation"),
+            ...((product?.storageLocation || "") !== getFormValue(formData, "storageLocation") && product?.warehouseBoxId
+              ? { [`products/${activeEdit.uid}/${activeEdit.productId}/warehouseBoxId`]: null }
+              : {}),
             [`products/${activeEdit.uid}/${activeEdit.productId}/driveBaseUrl`]: member?.driveBaseUrl || "",
             [`products/${activeEdit.uid}/${activeEdit.productId}/folderName`]: product?.folderName || makeFolderName(product?.numbering, product?.name)
           };

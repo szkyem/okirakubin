@@ -1248,7 +1248,7 @@
       <button class="tab" data-main-tab="invoices">請求書</button>
       <button class="tab" data-main-tab="prices">価格表</button>
       <button class="tab" data-main-tab="packagingFit">梱包袋判定設定</button>
-      <button class="tab" data-main-tab="warehouse">棚登録</button>
+      <button class="tab" data-main-tab="warehouse">箱・保管場所管理</button>
       <button class="tab" data-main-tab="confirmationBase">確認結果ベース</button>
       <button class="tab" data-main-tab="announcements">お知らせ</button>
       <button class="tab" data-main-tab="discord">Discord通知</button>
@@ -1628,17 +1628,22 @@
     </section>
 
     <section id="warehouseSection" class="section hidden">
-      <div class="section-title-row"><h2>棚登録</h2></div>
+      <div class="section-title-row"><h2>箱・保管場所管理</h2></div>
       <div class="form-grid">
-        <label>保管先の棚<select id="warehouseShelf"></select></label>
+        <label>会員<select id="warehouseMember"></select></label>
+        <label>保管先<select id="warehouseShelf"></select></label>
         <label>商品番号<input id="warehouseNumber" type="search" autocomplete="off" placeholder="ナンバリングを入力" /></label>
         <label>商品番号を撮影して読み取る<input id="warehousePhoto" type="file" accept="image/*" capture="environment" /></label>
       </div>
+      <form id="warehouseBoxForm" class="inline-actions">
+        <label>追加する箱名 <input id="warehouseBoxName" maxlength="40" placeholder="例：箱1" required /></label>
+        <button type="submit" class="primary-btn">箱を追加してQRを発行</button>
+      </form>
       <p id="warehouseMessage" role="status"></p>
       <div id="warehouseCandidates"></div>
-      <h3>この棚の商品</h3>
+      <h3>この保管場所の商品</h3>
       <ul id="warehouseContents"></ul>
-      <button id="warehouseQrButton" class="secondary-btn" type="button">棚のQRを表示</button>
+      <button id="warehouseQrButton" class="secondary-btn" type="button">保管場所のQRを表示</button>
       <div id="warehouseQr"></div>
     </section>
 
@@ -2057,6 +2062,7 @@
 
     let currentUser = null;
     let membersCache = [];
+    let warehouseMembers = [];
     let inactiveMembersCache = [];
     let loginUsersCache = {};
     let invoicesCache = {};
@@ -2121,6 +2127,7 @@
       if (!user) {
         currentUser = null;
         membersCache = [];
+        warehouseMembers = [];
         inactiveMembersCache = [];
         loginUsersCache = {};
         invoicesCache = {};
@@ -2169,11 +2176,7 @@
       }
 
       await loadAllData();
-      const shelf = new URLSearchParams(location.search).get("shelf");
-      if (STORAGE_LOCATION_OPTIONS.includes(shelf)) {
-        document.getElementById("warehouseShelf").value = shelf;
-        setMainTab("warehouse");
-      }
+      openWarehouseFromUrl();
     });
 
     async function migrateManualSampleProductNames(productsRaw, invoicesRaw) {
@@ -2351,9 +2354,15 @@
             inactiveReason: memberSettings.inactiveReason || "",
             writeLocked: memberSettings.writeLocked === true,
             products,
+            warehouseProducts: allProducts,
+            warehouseBoxes: memberSettings.warehouseBoxes || {},
             ebayProducts
           };
         };
+
+        warehouseMembers = [...new Set([...Object.keys(membersRaw), ...Object.keys(inactiveMembersRaw)])]
+          .filter((uid) => membersRaw[uid] === true || inactiveMembersRaw[uid] === true)
+          .map((uid) => buildMemberRecord(uid, "warehouse"));
 
         membersCache = Object.keys(membersRaw)
           .filter((uid) => membersRaw[uid] === true && inactiveMembersRaw[uid] !== true && memberSettingsCache[uid]?.enabledServices?.ebay === true)
@@ -4524,10 +4533,39 @@
     }
 
     const warehouseShelf = document.getElementById("warehouseShelf");
+    const warehouseMember = document.getElementById("warehouseMember");
     const warehouseNumber = document.getElementById("warehouseNumber");
     const warehouseMessage = document.getElementById("warehouseMessage");
     const warehouseQr = document.getElementById("warehouseQr");
-    warehouseShelf.replaceChildren(...STORAGE_LOCATION_OPTIONS.map((shelf) => new Option(shelf, shelf)));
+    const sharedLocations = ["外1", "外2", "外3"];
+    function updateWarehouseOptions(memberUid = warehouseMember.value, locationId = warehouseShelf.value) {
+      warehouseMember.replaceChildren(new Option("会員を選択", ""), ...warehouseMembers.map((member) =>
+        new Option([member.managementNumber, member.adminDisplayName || member.name].filter(Boolean).join(" / "), member.uid)
+      ));
+      warehouseMember.value = memberUid;
+      const member = warehouseMembers.find((item) => item.uid === memberUid);
+      warehouseShelf.replaceChildren(new Option("保管先を選択", ""), ...sharedLocations.map((name) => new Option(name, name)),
+        ...Object.entries(member?.warehouseBoxes || {}).map(([id, box]) => new Option(box.name, id)));
+      warehouseShelf.value = locationId;
+      if (!warehouseShelf.value) warehouseShelf.selectedIndex = 0;
+    }
+
+    function openWarehouseFromUrl() {
+      const params = new URLSearchParams(location.search);
+      const boxId = params.get("box") || "";
+      const owner = boxId ? params.get("member") || "" : "";
+      const shared = params.get("shelf") || "";
+      if (!params.has("warehouse") && !boxId && !shared) return;
+      updateWarehouseOptions(owner, boxId || shared);
+      setMainTab("warehouse");
+      if ((boxId || shared) && !warehouseShelf.value) warehouseMessage.textContent = "QRの保管場所が見つかりません。";
+    }
+
+    warehouseMember.addEventListener("change", () => {
+      updateWarehouseOptions(warehouseMember.value, sharedLocations.includes(warehouseShelf.value) ? warehouseShelf.value : "");
+      warehouseQr.replaceChildren();
+      renderWarehouse();
+    });
     warehouseShelf.addEventListener("change", () => {
       warehouseQr.replaceChildren();
       renderWarehouse();
@@ -4536,29 +4574,37 @@
 
     function renderWarehouse() {
       const number = normalizeSearch(warehouseNumber.value);
-      const entries = [...membersCache, ...inactiveMembersCache].flatMap((member) =>
-        getProductGroups(member).stored.map((product) => ({ member, product }))
+      const entries = warehouseMembers.flatMap((member) =>
+        member.warehouseProducts.filter(isWarehouseStoredProduct).map((product) => ({ member, product }))
       );
       const label = ({ member, product }) =>
-        [member.managementNumber, member.adminDisplayName || member.name, product.numbering, product.name].filter(Boolean).join(" / ");
-      const items = entries.filter(({ product }) => String(product.storageLocation || "") === warehouseShelf.value);
+        [member.managementNumber, member.adminDisplayName || member.name, product.serviceType === "ebay" ? "eBay" : "カメラ", product.numbering, product.name || product.productName].filter(Boolean).join(" / ");
+      const locationId = warehouseShelf.value;
+      const isShared = sharedLocations.includes(locationId);
+      const items = locationId ? entries.filter(({ member, product }) => isShared
+        ? product.storageLocation === locationId && !product.warehouseBoxId
+        : member.uid === warehouseMember.value && product.warehouseBoxId === locationId) : [];
       document.getElementById("warehouseContents").replaceChildren(...items.map((entry) => {
         const item = document.createElement("li");
         item.textContent = label(entry);
         return item;
       }));
-      const matches = number ? entries.filter(({ product }) => normalizeSearch(product.numbering) === number) : [];
+      const matches = number && locationId && warehouseMember.value ? entries.filter(({ member, product }) =>
+        member.uid === warehouseMember.value && normalizeSearch(product.numbering || product.orderNumber || product.sku || product.id) === number
+      ) : [];
       const candidates = document.getElementById("warehouseCandidates");
       candidates.replaceChildren();
-      if (number && !matches.length) candidates.textContent = "一致する保管商品がありません。";
+      if (number && !matches.length) candidates.textContent = warehouseMember.value && locationId
+        ? "一致する保管商品がありません。" : "会員と保管先を選択してください。";
       matches.forEach((entry) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary-btn";
         button.textContent = label(entry);
         button.addEventListener("click", async () => {
-          const shelf = warehouseShelf.value;
-          if (!STORAGE_LOCATION_OPTIONS.includes(shelf) || !confirm(`${label(entry)} を棚「${shelf}」に登録しますか？`)) return;
+          const box = isShared ? null : entry.member.warehouseBoxes[locationId];
+          const shelf = isShared ? locationId : box?.name;
+          if (!shelf || !confirm(`${label(entry)} を「${shelf}」に登録しますか？`)) return;
           button.disabled = true;
           try {
             const actorUid = currentUser?.uid;
@@ -4567,11 +4613,12 @@
             await get(path);
             const now = Date.now();
             const result = await runTransaction(path, (product) => {
-              if (!product || product.serviceType !== "ebay" || (product.ebayStatus && product.ebayStatus !== "registered")
-                || !getProductGroups({ products: [product] }).stored.length) return;
+              if (!isWarehouseStoredProduct(product)) return;
               const previous = String(product.storageLocation || "");
-              if (previous === shelf) return product;
+              if (previous === shelf && (product.warehouseBoxId || "") === (box ? locationId : "")) return product;
               product.storageLocation = shelf;
+              if (box) product.warehouseBoxId = locationId;
+              else delete product.warehouseBoxId;
               product.storageLocationHistory = {
                 ...product.storageLocationHistory,
                 [now]: { from: previous, to: shelf, changedAt: now, changedBy: actorUid }
@@ -4581,8 +4628,9 @@
             }, { applyLocally: false });
             if (!result.committed) throw new Error("対象は現在、保管商品ではありません。");
             entry.product.storageLocation = shelf;
+            entry.product.warehouseBoxId = box ? locationId : "";
             warehouseNumber.value = "";
-            warehouseMessage.textContent = `棚「${shelf}」に登録しました。`;
+            warehouseMessage.textContent = `「${shelf}」に登録しました。`;
             renderWarehouse();
           } catch (error) {
             warehouseMessage.textContent = error.message || "棚を登録できませんでした。";
@@ -4593,6 +4641,47 @@
         candidates.append(button);
       });
     }
+
+    function isWarehouseStoredProduct(product) {
+      if (!product || product.shippingRequest || isShippedStatus(product.shippingStatus)) return false;
+      if (product.serviceType === "ebay" && product.ebayStatus && product.ebayStatus !== "registered") return false;
+      return product.productStage === "stored"
+        || (Boolean(product.shootingDate) && (!product.productStage || product.serviceType !== "ebay"));
+    }
+
+    document.getElementById("warehouseBoxForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const member = warehouseMembers.find((item) => item.uid === warehouseMember.value);
+      const input = document.getElementById("warehouseBoxName");
+      const name = input.value.normalize("NFKC").trim();
+      if (!member || !name || sharedLocations.includes(name)) {
+        warehouseMessage.textContent = "会員を選び、共用場所と異なる箱名を入力してください。";
+        return;
+      }
+      const button = event.submitter;
+      button.disabled = true;
+      try {
+        const path = ref(db, `memberSettings/${member.uid}/warehouseBoxes`);
+        await get(path);
+        const id = crypto.randomUUID();
+        const createdAt = Date.now();
+        const saved = await runTransaction(path, (boxes) => {
+          if (Object.values(boxes || {}).some((box) => normalizeSearch(box.name) === normalizeSearch(name))) return;
+          return { ...boxes, [id]: { name, createdAt } };
+        });
+        if (!saved.committed) throw new Error("同じ名前の箱がすでにあります。");
+        member.warehouseBoxes = saved.snapshot.val();
+        input.value = "";
+        updateWarehouseOptions(member.uid, id);
+        renderWarehouse();
+        warehouseMessage.textContent = `「${name}」を追加しました。`;
+        await showWarehouseQr();
+      } catch (error) {
+        warehouseMessage.textContent = error.message || "箱を追加できませんでした。";
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     document.getElementById("warehousePhoto").addEventListener("change", async (event) => {
       const input = event.currentTarget;
@@ -4616,29 +4705,61 @@
       }
     });
 
-    document.getElementById("warehouseQrButton").addEventListener("click", async () => {
+    document.getElementById("warehouseQrButton").addEventListener("click", showWarehouseQr);
+    async function showWarehouseQr() {
       const shelf = warehouseShelf.value;
+      const owner = warehouseMember.value;
+      const shared = sharedLocations.includes(shelf);
+      const member = warehouseMembers.find((item) => item.uid === owner);
+      const name = shared ? shelf : member?.warehouseBoxes?.[shelf]?.name;
+      if (!name) {
+        warehouseMessage.textContent = "QRを発行する保管場所を選択してください。";
+        return;
+      }
+      const title = shared ? name : `${member.adminDisplayName || member.name}・${name}`;
       warehouseQr.textContent = "QRを作成中…";
       try {
         const { default: createQr } = await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
-        if (shelf !== warehouseShelf.value) return;
+        if (shelf !== warehouseShelf.value || owner !== warehouseMember.value) return;
         const url = new URL("admin-ebay.html", location.href);
-        url.searchParams.set("shelf", shelf);
+        if (shared) url.searchParams.set("shelf", shelf);
+        else {
+          url.searchParams.set("member", owner);
+          url.searchParams.set("box", shelf);
+        }
         const qr = createQr(0, "M");
         qr.addData(url.href);
         qr.make();
         const image = new Image();
-        image.alt = `棚「${shelf}」のQRコード`;
+        image.alt = `${title}のQRコード`;
         image.src = qr.createDataURL(5);
         const download = document.createElement("a");
         download.href = image.src;
-        download.download = `棚-${shelf}.gif`;
+        download.download = `${title}.gif`;
         download.textContent = "QR画像を保存";
-        warehouseQr.replaceChildren(image, download);
+        const caption = document.createElement("h3");
+        caption.textContent = title;
+        const print = document.createElement("button");
+        print.type = "button";
+        print.className = "secondary-btn";
+        print.textContent = "QRを印刷";
+        print.addEventListener("click", () => {
+          const page = window.open("", "_blank", "width=480,height=520");
+          if (!page) {
+            warehouseMessage.textContent = "印刷画面を開けませんでした。QR画像を保存して印刷できます。";
+            return;
+          }
+          const copy = page.document.createElement("img");
+          copy.alt = image.alt;
+          copy.onload = () => { page.focus(); page.print(); };
+          page.document.body.append(caption.cloneNode(true), copy);
+          copy.src = image.src;
+        });
+        warehouseQr.replaceChildren(caption, image, print, download);
       } catch {
         warehouseQr.textContent = "QRを作成できませんでした。時間をおいて再試行してください。";
       }
-    });
+    }
 
     function setMainTab(tabName, options = {}) {
       if (tabName === "ebay") {
@@ -4663,7 +4784,10 @@
       pricesSection.classList.toggle("hidden", safeTabName !== "prices");
       packagingFitSection.classList.toggle("hidden", safeTabName !== "packagingFit");
       document.getElementById("warehouseSection").classList.toggle("hidden", safeTabName !== "warehouse");
-      if (safeTabName === "warehouse") renderWarehouse();
+      if (safeTabName === "warehouse") {
+        updateWarehouseOptions();
+        renderWarehouse();
+      }
       confirmationBaseSection.classList.toggle("hidden", safeTabName !== "confirmationBase");
       announcementsSection.classList.toggle("hidden", safeTabName !== "announcements");
       discordSection.classList.toggle("hidden", safeTabName !== "discord");
@@ -5001,6 +5125,8 @@
 
             <div class="info-label">ナンバリング</div>
             <div class="info-value">${escapeHtml(product.numbering || "-")}</div>
+            <div class="info-label">保管場所</div>
+            <div class="info-value">${escapeHtml(product.storageLocation || "－")}</div>
           </div>
         </div>
 
@@ -6129,6 +6255,9 @@
 
           updates.note = getFormValue(formData, "note");
           updates.storageLocation = getFormValue(formData, "storageLocation");
+          if (product?.warehouseBoxId && (product.storageLocation || "") !== updates.storageLocation) {
+            updates.warehouseBoxId = null;
+          }
 
           await update(ref(db, `products/${activeEdit.uid}/${activeEdit.productId}`), updates);
         }
@@ -6268,6 +6397,9 @@
             [`products/${activeEdit.uid}/${activeEdit.productId}/photoUrl`]: getFormValue(formData, "photoUrl"),
             [`products/${activeEdit.uid}/${activeEdit.productId}/temporaryPhotos`]: [...existingTemporaryPhotos, ...uploadedTemporaryPhotos].slice(-2),
             [`products/${activeEdit.uid}/${activeEdit.productId}/storageLocation`]: getFormValue(formData, "storageLocation"),
+            ...((product?.storageLocation || "") !== getFormValue(formData, "storageLocation") && product?.warehouseBoxId
+              ? { [`products/${activeEdit.uid}/${activeEdit.productId}/warehouseBoxId`]: null }
+              : {}),
             [`products/${activeEdit.uid}/${activeEdit.productId}/driveBaseUrl`]: member?.driveBaseUrl || "",
             [`products/${activeEdit.uid}/${activeEdit.productId}/folderName`]: makeFolderName(product?.numbering, product?.name)
           };
