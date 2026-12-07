@@ -1680,6 +1680,7 @@
     const SHIPPING_WORK_UNIT_FEE = 400;
     const PREPAID_LABEL_REQUEST = "送料会員事前負担";
     const PREPAID_LABEL_WORK_FEE = 500;
+    const INTERNATIONAL_AIR_PACKET_SIZE = "海外発送（国際エアパケット）";
 
     const CONSULTING_PRICE_TABLE = {
       inspectionBase: 1000,
@@ -3033,7 +3034,7 @@
               </select>
             </td>
             <td><input data-shipping-batch-price="${index}" type="number" min="0" value="${escapeAttr(hasValue(price) ? price : "")}" /></td>
-            <td><input data-shipping-batch-tracking="${index}" value="${escapeAttr(trackingNumber)}" placeholder="${size === "海外発送" ? "任意（海外発送）" : "追跡番号（必須）"}" /></td>
+            <td><input data-shipping-batch-tracking="${index}" value="${escapeAttr(trackingNumber)}" placeholder="${isOverseasShippingSize(size) ? "任意（海外発送）" : "追跡番号（必須）"}" /></td>
           </tr>
         `;
       }).join("");
@@ -3049,7 +3050,7 @@
       if (!priceInput) return;
 
       if (trackingInput) {
-        trackingInput.placeholder = size === "海外発送" ? "任意（海外発送）" : "追跡番号（必須）";
+        trackingInput.placeholder = isOverseasShippingSize(size) ? "任意（海外発送）" : "追跡番号（必須）";
       }
 
       const price = shippingKey(unit.parent.shippingRequest) === "prepaidLabel"
@@ -3641,7 +3642,7 @@
             : status === "cash_on_delivery" ? "0" : document.querySelector(`[data-shipping-batch-price="${index}"]`)?.value.trim() || "";
           const trackingNumber = document.querySelector(`[data-shipping-batch-tracking="${index}"]`)?.value.trim() || "";
 
-          if (status === "shipped" && shippingSize !== "海外発送" && !trackingNumber) {
+          if (status === "shipped" && !isOverseasShippingSize(shippingSize) && !trackingNumber) {
             throw new Error(`${unit.member.name || "-"} / ${unit.displayNames} の追跡番号を入力してください。`);
           }
 
@@ -4414,6 +4415,13 @@
 
             <div class="info-label">料金</div>
             <div class="info-value">${escapeHtml(product.shippingPrice || "-")}</div>
+            <div class="info-label">調整金</div>
+            <div class="info-value">
+              ${billingAdjustmentsForProduct(product).map((item) =>
+                `<div>${escapeHtml(item.targetMonth)} ${escapeHtml(item.title || "調整金")} ${yen(item.amount)}円</div>`
+              ).join("") || "－"}
+              <button class="mini-btn" type="button" onclick="openBillingAdjustmentEdit('${escapeAttr(uid)}','${escapeAttr(productId)}')">調整内容を追加</button>
+            </div>
 
             <div class="info-label">発送日</div>
             <div class="info-value">${escapeHtml(product.shippedDate || "-")}</div>
@@ -4985,7 +4993,7 @@
 
           <label>
             追跡番号
-            <input name="trackingNumber" value="${escapeAttr(product.trackingNumber || product.trackingNo || product.shippingTrackingNumber || product.shippingTrackingNo || "")}" placeholder="${product.shippingSize === "海外発送" ? "任意（海外発送）" : "追跡番号（必須）"}" />
+            <input name="trackingNumber" value="${escapeAttr(product.trackingNumber || product.trackingNo || product.shippingTrackingNumber || product.shippingTrackingNo || "")}" placeholder="${isOverseasShippingSize(product.shippingSize) ? "任意（海外発送）" : "追跡番号（必須）"}" />
           </label>
         </div>
 
@@ -5005,7 +5013,7 @@
         const updateAutoPrice = () => {
           const nextPrice = autoShippingPriceFor(product, sizeSelect.value, statusSelect.value, member);
           priceInput.value = hasValue(nextPrice) ? nextPrice : "";
-          if (trackingInput) trackingInput.placeholder = sizeSelect.value === "海外発送" ? "任意（海外発送）" : "追跡番号（必須）";
+          if (trackingInput) trackingInput.placeholder = isOverseasShippingSize(sizeSelect.value) ? "任意（海外発送）" : "追跡番号（必須）";
         };
         sizeSelect.addEventListener("change", updateAutoPrice);
         statusSelect.addEventListener("change", updateAutoPrice);
@@ -5482,7 +5490,7 @@
           const shouldNotifyShipped = product && !isShippedStatus(product.shippingStatus) && isShippedStatus(status);
           const shippedDate = isShippedStatus(status) ? todayString() : "";
 
-          if (status === "shipped" && shippingSize !== "海外発送" && !trackingNumber) {
+          if (status === "shipped" && !isOverseasShippingSize(shippingSize) && !trackingNumber) {
             throw new Error("国内発送を発送完了にする場合は追跡番号を入力してください。");
           }
 
@@ -6590,7 +6598,7 @@ function itemActualShippingFee(item, invoice) {
   const product = invoice?.uid && item?.productId ? findProduct(invoice.uid, item.productId) : null;
   const rawSize = String(item?.shippingSize || product?.shippingSize || "").trim();
   if (rawSize === "ゆうパケット") return yuPacketPriceParts().fare;
-  if (!rawSize || rawSize === "海外発送") return requestKey === "international" ? 0 : billedFare;
+  if (!rawSize || isOverseasShippingSize(rawSize)) return requestKey === "international" ? 0 : billedFare;
 
   const sizeNumber = Number((rawSize.match(/\d+/) || [""])[0]);
   const sizeKey = sizeNumber >= 140 ? "140以上" : String(sizeNumber || rawSize);
@@ -6878,6 +6886,7 @@ function firstInvoiceDate(item) {
       const normalizedSize = String(size || "").trim();
       if (!normalizedSize) return "";
       if (normalizedSize === "ゆうパケット") return yuPacketPriceParts().total;
+      if (normalizedSize === INTERNATIONAL_AIR_PACKET_SIZE) return PREPAID_LABEL_WORK_FEE;
       if (normalizedSize === "海外発送") {
         return priceTableForMember(member).overseasHandling;
       }
@@ -8069,8 +8078,12 @@ function firstInvoiceDate(item) {
 
     invoiceMonthInput.addEventListener("change", renderInvoices);
 
+    function isOverseasShippingSize(size) {
+      return size === "海外発送" || size === INTERNATIONAL_AIR_PACKET_SIZE;
+    }
+
     function shippingSizeOptions(current) {
-      const options = ["ゆうパケット", "60", "80", "100", "120", "140", "海外発送"];
+      const options = ["ゆうパケット", "60", "80", "100", "120", "140", "海外発送", INTERNATIONAL_AIR_PACKET_SIZE];
       const currentValue = String(current || "");
       return `
         <option value="" ${currentValue ? "" : "selected"}>選択してください</option>
