@@ -1283,6 +1283,8 @@
           <input id="shippingBatchSearchInput" class="member-search" type="search" placeholder="会員・商品名・ナンバリングで検索" />
           <button class="secondary-btn" type="button" onclick="loadAllData()">再読み込み</button>
           <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択中を発送済みにする</button>
+          <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択</button>
+          <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分を印刷</button>
         </div>
       </div>
       <p class="form-note">今日発送する商品を選択し、送り状作成後に追跡番号を同じ画面で入力してください。同梱商品は1つの発送単位としてまとめて処理されます。</p>
@@ -1832,6 +1834,56 @@
     const ebayAdminSearchInput = document.getElementById("ebayAdminSearchInput");
     const ebayAdminListBody = document.getElementById("ebayAdminListBody");
     const shippingBatchBody = document.getElementById("shippingBatchBody");
+    document.getElementById("shippingBatchSelectAll").addEventListener("click", () => {
+      shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:enabled").forEach((box) => { box.checked = true; });
+    });
+    document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
+
+    function printSelectedShippingBatch() {
+      const selected = [...shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:checked")];
+      if (!selected.length) {
+        showError(appError, "印刷する発送を選択してください。");
+        return;
+      }
+      const sourceTable = shippingBatchBody.closest("table");
+      const headers = [...sourceTable.tHead.rows[0].cells];
+      const first = headers.findIndex((cell) => cell.textContent.trim() === "管理番号");
+      const last = headers.findIndex((cell) => cell.textContent.trim() === "発送先氏名");
+      if (first < 0 || last < first) return;
+      const printWindow = window.open("", "_blank");
+      if (!printWindow) {
+        showError(appError, "印刷画面を開けませんでした。ポップアップを許可してください。");
+        return;
+      }
+      const doc = printWindow.document;
+      doc.title = "発送待ち情報";
+      const style = doc.createElement("style");
+      style.textContent = "@page{size:A4 landscape;margin:10mm}body{font:10pt sans-serif;margin:0}h1{font-size:16pt}table{border-collapse:collapse;width:100%}th,td{border:1px solid #666;padding:5px;white-space:pre-line;overflow-wrap:anywhere;text-align:left}th{background:#eee}thead{display:table-header-group}tr{break-inside:avoid}";
+      doc.head.append(style);
+      const title = doc.createElement("h1");
+      title.textContent = `発送待ち情報（${selected.length}件）`;
+      const table = doc.createElement("table");
+      const heading = table.createTHead().insertRow();
+      headers.slice(first, last + 1).forEach((source) => {
+        const th = doc.createElement("th");
+        th.textContent = source.textContent.trim();
+        heading.append(th);
+      });
+      const body = table.createTBody();
+      selected.forEach((box) => {
+        const row = body.insertRow();
+        [...box.closest("tr").cells].slice(first, last + 1).forEach((source, offset) => {
+          let value = source.innerText.trim();
+          const name = headers[first + offset].textContent.trim();
+          if (name === "会員") value = source.querySelector(".member-name")?.textContent.trim() || value;
+          if (name === "発送情報") value = [...source.querySelectorAll(".member-meta")].map((item) => item.textContent.trim()).join("\n");
+          row.insertCell().textContent = value || "－";
+        });
+      });
+      doc.body.append(title, table);
+      printWindow.focus();
+      printWindow.print();
+    }
     const yupackOcrFileInput = document.getElementById("yupackOcrFileInput");
     const yupackOcrPasteZone = document.getElementById("yupackOcrPasteZone");
     const yupackOcrTextInput = document.getElementById("yupackOcrTextInput");
