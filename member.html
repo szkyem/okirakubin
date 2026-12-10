@@ -1852,6 +1852,7 @@ shippingForm.addEventListener("submit", async (event) => {
         shipmentGroupNames,
         shipmentGroupNumberings,
         prepaidLabelFileName: isFileLabelRequest ? labelFile.name || "" : "",
+        prepaidPrintLabel: null,
         prepaidLabelMemo: isFileLabelRequest ? labelMemo : "",
         batteryLabelCheck: batteryLabelCheckValue,
         labelAdjustmentRequested: isInternationalLabelPlanned,
@@ -1915,6 +1916,7 @@ shippingForm.addEventListener("submit", async (event) => {
               prepaidLabelBackupSavedAt: discordError?.backup?.savedAt || "",
               prepaidLabelBackupExpiresAt: discordError?.backup?.expiresAt || "",
               prepaidLabelBackupError: discordError?.backupError || "",
+              prepaidPrintLabel: discordError?.printLabel || null,
               updatedAt: Date.now()
             });
           }));
@@ -4364,6 +4366,7 @@ async function savePrepaidLabelDiscordSentState(productIds, deliveryResult = nul
     updates[`${basePath}/prepaidLabelBackupSavedAt`] = deliveryResult?.backup?.savedAt || "";
     updates[`${basePath}/prepaidLabelBackupExpiresAt`] = deliveryResult?.backup?.expiresAt || "";
     updates[`${basePath}/prepaidLabelBackupError`] = deliveryResult?.backupError || "";
+    updates[`${basePath}/prepaidPrintLabel`] = deliveryResult?.printLabel || null;
     updates[`${basePath}/updatedAt`] = sentAt;
   });
 
@@ -4586,7 +4589,6 @@ async function exportProductInspectionToGss(productIds) {
 async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupScheduledDate, batteryLabelCheck, selectedProducts, shipmentGroupNames, shipmentGroupNumberings, requestId }) {
   if (!GAS_WEB_APP_URL) throw new Error("GAS_WEB_APP_URLが未設定です。");
   const labelWebhookUrl = memberProfileCache.discordLabelWebhookUrl || memberProfileCache.discordWebhookUrl || "";
-  if (!labelWebhookUrl) throw new Error("Discord Webhook URL(発送ラベル連絡用)が未設定です。管理者に設定を依頼してください。");
 
   const imageBase64 = await fileToBase64(file);
   const message = [
@@ -4609,28 +4611,31 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
     if (requestType !== "海外発送" || !/\.pdf$/i.test(file.name)) return;
     try {
       const { buildPrintLabel } = await import("./print-shipping-label.js");
-      const printFile = await buildPrintLabel(file);
+      const printFile = await buildPrintLabel(file, shipmentGroupNumberings);
       const profile = memberProfileCache;
       const memberFolder = [profile.managementNumber || dataUid(), profile.adminDisplayName || profile.name].filter(Boolean).join("_");
       const saved = await callGasJson("savePrintLabel", {
         fileName: printFile.name,
         fileBase64: await fileToBase64(printFile),
         memberFolder,
+        scheduledDate: pickupScheduledDate,
+        shipmentRequestId: safeRequestId,
         requestId: `print_${safeRequestId}`
       }, { maxAttempts: 3, retryDelayMs: 3000 });
-      if (!saved?.ok) throw new Error(saved?.error || "印刷用PDFを保存できませんでした。");
+      if (!saved?.ok || !saved.fileId || !saved.fileUrl) throw new Error(saved?.error || "印刷用PDFを保存できませんでした。");
+      return { fileId: saved.fileId, fileUrl: saved.fileUrl, requestId: safeRequestId };
     } catch (error) {
       console.error("印刷用PDFの保存に失敗しました。", error);
       return "印刷用PDFを保存できませんでした。";
     }
   };
   const [discordOutcome, backupOutcome, printOutcome] = await Promise.allSettled([
-    callGasJson("discordNotifyFile", {
+    labelWebhookUrl ? callGasJson("discordNotifyFile", {
       ...commonFilePayload,
     webhookUrl: labelWebhookUrl,
     message,
       requestId: safeRequestId
-    }, { maxAttempts: 3, retryDelayMs: 3000 }),
+    }, { maxAttempts: 3, retryDelayMs: 3000 }) : Promise.reject(new Error("Discordの発送ラベル通知先が未設定です。")),
     callGasJson("backupTemporaryLabel", {
       ...commonFilePayload,
       requestId: `backup_${safeRequestId}`
@@ -4643,7 +4648,8 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
   const temporaryBackupError = backupOutcome.status === "rejected"
     ? (backupOutcome.reason?.message || String(backupOutcome.reason || "Google Driveへの一時保存に失敗しました。"))
     : backupResult?.ok ? "" : (backupResult?.error || "Google Driveへの一時保存に失敗しました。");
-  const backupError = [temporaryBackupError, printOutcome.value].filter(Boolean).join(" ");
+  const printLabel = printOutcome.value && typeof printOutcome.value === "object" ? printOutcome.value : null;
+  const backupError = [temporaryBackupError, typeof printOutcome.value === "string" ? printOutcome.value : ""].filter(Boolean).join(" ");
 
   if (!result?.ok) {
     const discordError = discordOutcome.status === "rejected"
@@ -4652,10 +4658,11 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
     const error = new Error(discordError);
     error.backup = backupResult?.ok ? backupResult : null;
     error.backupError = backupError;
+    error.printLabel = printLabel;
     throw error;
   }
 
-  return { discord: result, backup: backupResult?.ok ? backupResult : null, backupError };
+  return { discord: result, backup: backupResult?.ok ? backupResult : null, backupError, printLabel };
 }
 
 async function sendLabelAdjustmentToDiscord({ shipmentGroupNames, shipmentGroupNumberings, pickupScheduledDate, requestId }) {

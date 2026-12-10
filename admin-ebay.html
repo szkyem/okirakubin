@@ -1408,6 +1408,8 @@
           <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択中を発送完了にする</button>
           <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択</button>
           <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分を印刷</button>
+          <label>出荷予定日 <input id="shippingBatchScheduledDate" type="date" /></label>
+          <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
         </div>
       </div>
       <p class="form-note">今日発送する商品を選択し、送り状作成後に追跡番号を同じ画面で入力してください。同梱商品は1つの発送単位としてまとめて処理されます。</p>
@@ -2031,6 +2033,66 @@
       shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:enabled").forEach((box) => { box.checked = true; });
     });
     document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
+    const shippingBatchScheduledDate = document.getElementById("shippingBatchScheduledDate");
+    shippingBatchScheduledDate.addEventListener("change", renderShippingBatch);
+    document.getElementById("shippingBatchPrintLabels").addEventListener("click", printSelectedShippingLabels);
+
+    function currentPrintLabel(product) {
+      const label = product.prepaidPrintLabel;
+      return shippingKey(product.shippingRequest) === "international" && label?.requestId
+        && label.requestId === product.prepaidLabelDiscordRequestId
+        && /^[A-Za-z0-9_-]+$/.test(label.fileId || "") ? label : null;
+    }
+
+    async function printSelectedShippingLabels(event) {
+      const selected = shippingBatchUnitsCache.filter((unit, index) =>
+        shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked
+      );
+      if (!selected.length || !currentUser) {
+        showError(appError, "印刷する発送を選択してください。");
+        return;
+      }
+      if (selected.some((unit) => !currentPrintLabel(unit.parent))) {
+        showError(appError, "印刷用PDFがない発送が選択されています。ラベル準備済みの行を選択してください。");
+        return;
+      }
+      const page = window.open("", "_blank");
+      if (!page) {
+        showError(appError, "印刷画面を開けませんでした。ポップアップを許可してください。");
+        return;
+      }
+      page.document.body.textContent = "印刷用PDFをまとめています…";
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const { PDFDocument } = await import("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm");
+        const merged = await PDFDocument.create();
+        const user = currentUser;
+        const idToken = await user.getIdToken();
+        const seen = new Set();
+        for (const unit of selected) {
+          const label = currentPrintLabel(unit.parent);
+          const key = JSON.stringify([unit.member.uid, label.requestId]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const result = await callGasJson("readPrintLabel", {
+            actorUid: user.uid, idToken, memberUid: unit.member.uid, productId: unit.parent.id,
+            shipmentRequestId: label.requestId, expectedFileId: label.fileId
+          }, { maxAttempts: 1, signal: AbortSignal.timeout(30000) });
+          if (!result?.ok || !result.fileBase64) throw new Error(`${unit.displayNumberings}：${result?.error || "PDFを読み込めませんでした。"}`);
+          const source = await PDFDocument.load(result.fileBase64);
+          const pages = await merged.copyPages(source, source.getPageIndices());
+          pages.forEach((item) => merged.addPage(item));
+        }
+        const url = URL.createObjectURL(new Blob([await merged.save()], { type: "application/pdf" }));
+        page.location.replace(url);
+      } catch (error) {
+        page.close();
+        showError(appError, error.message || "印刷用PDFを作成できませんでした。");
+      } finally {
+        button.disabled = false;
+      }
+    }
 
     function printSelectedShippingBatch() {
       const selected = [...shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:checked")];
@@ -3524,6 +3586,8 @@
     }
 
     function filterShippingBatchUnits(units) {
+      const date = shippingBatchScheduledDate.value;
+      if (date) units = units.filter((unit) => unit.parent.pickupScheduledDate === date);
       const keyword = normalizeSearch(shippingBatchSearchInput?.value || "");
       if (!keyword) return units;
 
@@ -3573,6 +3637,10 @@
             <td>
               <button class="mini-btn" type="button" onclick="openShippingInfo('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button>
               ${shippingKey(product.shippingRequest) === "international" ? `<div class="member-meta">集荷予定日：${escapeHtml(product.pickupScheduledDate || "未設定")}</div>` : ""}
+              ${shippingKey(product.shippingRequest) === "international" && product.internationalMethod === "label"
+                ? (currentPrintLabel(product)
+                  ? `<div><a href="https://drive.google.com/open?id=${escapeAttr(currentPrintLabel(product).fileId)}" target="_blank" rel="noopener">印刷用PDF</a></div>`
+                  : '<div class="member-meta">印刷用PDFなし</div>') : ""}
               ${shippingKey(product.shippingRequest) === "return" && product.returnMethod === "pickup" ? `<div class="member-meta">集荷依頼日時：${escapeHtml(formatPickupDateTime(product.returnPickupDateTime))}</div>` : ""}
             </td>
             <td>${thanksCardShippingHtml(unit.products)}</td>
@@ -4365,6 +4433,7 @@
         "batteryLabelCheck",
         "labelAdjustmentRequested",
         "prepaidLabelDiscordRequestId",
+        "prepaidPrintLabel",
         "prepaidLabelDiscordSentAt",
         "prepaidLabelDiscordError",
         "prepaidLabelBackupFileId",

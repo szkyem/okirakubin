@@ -80,8 +80,11 @@ function routeAction_(body, requireToken) {
     return handleBackupTemporaryLabel_(body);
   }
 
-  if (action === "savePrintLabel") {
+  if (action === "savePrintLabel" && requireToken) {
     return savePrintLabel_(body);
+  }
+  if (action === "readPrintLabel" && requireToken) {
+    return readPrintLabel_(body);
   }
 
   if (action === "discordNotify") {
@@ -529,28 +532,75 @@ function handleDiscordNotifyDriveFile_(body) {
 }
 
 function savePrintLabel_(body) {
-  const name = String(body.fileName || "");
+  const originalName = String(body.fileName || "");
+  const name = sanitizeName_(originalName.replace(/\.pdf$/i, "")).slice(0, 175) + ".pdf";
   const member = sanitizeName_(String(body.memberFolder || ""));
   const requestId = normalizeRequestId_(body.requestId || "");
   const bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
-  if (!/\.pdf$/i.test(name) || !member || !requestId || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
+  if (!/\.pdf$/i.test(originalName) || !member || !requestId || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
     return json_({ ok: false, error: "印刷用PDFの保存情報が不足しています。" });
   }
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     const root = DriveApp.getFolderById(OKIRAKUBIN_PRINT_LABEL_FOLDER_ID);
-    const date = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+    const scheduled = String(body.scheduledDate || "");
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(scheduled) ? scheduled : Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
     const folder = getOrCreatePrintLabelFolder_(getOrCreatePrintLabelFolder_(root, date), member);
     const files = folder.getFilesByName(name);
     while (files.hasNext()) {
       const existing = files.next();
-      if (existing.getDescription() === requestId) return json_({ ok: true });
+      if (existing.getDescription() === requestId) return json_({ ok: true, fileId: existing.getId(), fileUrl: existing.getUrl() });
     }
-    folder.createFile(Utilities.newBlob(bytes, "application/pdf", name)).setDescription(requestId);
-    return json_({ ok: true });
+    const file = folder.createFile(Utilities.newBlob(bytes, "application/pdf", name));
+    file.setDescription(requestId);
+    return json_({ ok: true, fileId: file.getId(), fileUrl: file.getUrl() });
   } finally {
     lock.releaseLock();
+  }
+}
+
+function readPrintLabel_(body) {
+  const actorUid = String(body.actorUid || "");
+  const memberUid = String(body.memberUid || "");
+  const productId = String(body.productId || "");
+  const token = String(body.idToken || "");
+  const validKey = function (value) { return /^[A-Za-z0-9_-]{1,128}$/.test(value); };
+  if (!token || !validKey(actorUid) || !validKey(memberUid) || !validKey(productId)) {
+    return json_({ ok: false, error: "印刷用ラベルの指定が無効です。" });
+  }
+  try {
+    const account = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI", {
+      method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: token }), muteHttpExceptions: true
+    });
+    const users = account.getResponseCode() === 200 ? JSON.parse(account.getContentText()).users || [] : [];
+    const base = "https://okirakubin-manager-default-rtdb.asia-southeast1.firebasedatabase.app/";
+    const read = function (path) {
+      const response = UrlFetchApp.fetch(base + path + ".json?auth=" + encodeURIComponent(token), { muteHttpExceptions: true });
+      return response.getResponseCode() === 200 ? JSON.parse(response.getContentText()) : null;
+    };
+    if (!users[0] || users[0].localId !== actorUid || !read("admins/" + actorUid)) {
+      return json_({ ok: false, error: "管理者権限を確認できませんでした。" });
+    }
+    const product = read("products/" + memberUid + "/" + productId);
+    const label = product && product.prepaidPrintLabel;
+    const requestId = String(body.shipmentRequestId || "");
+    if (!label || !requestId || product.shippingRequest !== "海外発送"
+      || product.prepaidLabelDiscordRequestId !== requestId || label.requestId !== requestId
+      || !validKey(String(label.fileId || "")) || label.fileId !== body.expectedFileId) {
+      return json_({ ok: false, error: "選択後に発送依頼またはラベルが変更されました。" });
+    }
+    const file = DriveApp.getFileById(label.fileId);
+    const parents = file.getParents();
+    const days = parents.hasNext() ? parents.next().getParents() : null;
+    const roots = days && days.hasNext() ? days.next().getParents() : null;
+    if (file.isTrashed() || !roots || !roots.hasNext() || roots.next().getId() !== OKIRAKUBIN_PRINT_LABEL_FOLDER_ID
+      || file.getMimeType() !== "application/pdf" || file.getDescription() !== normalizeRequestId_("print_" + requestId)) {
+      return json_({ ok: false, error: "発送依頼に対応する印刷用PDFを確認できませんでした。" });
+    }
+    return json_({ ok: true, fileBase64: Utilities.base64Encode(file.getBlob().getBytes()) });
+  } catch (error) {
+    return json_({ ok: false, error: "印刷用PDFを読み込めませんでした。" });
   }
 }
 
