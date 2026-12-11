@@ -1373,6 +1373,11 @@
             <div class="invoice-summary-item">発送作業売上<strong id="invoiceShippingWorkTotal">0円</strong></div>
           </div>
           <p class="form-note">発送作業売上 ＝ 請求送料 − 実送料</p>
+          <div class="invoice-summary-grid" aria-label="調整金の内訳">
+            <div class="invoice-summary-item">調整金合計<strong id="invoiceAdjustmentGrossTotal">0円</strong></div>
+            <div class="invoice-summary-item">控除する課税対象外調整金<strong id="invoiceAdjustmentExcludedTotal">0円</strong></div>
+            <div class="invoice-summary-item">調整金売上<strong id="invoiceAdjustmentRevenueTotal">0円</strong></div>
+          </div>
         </div>
 
         <div class="invoice-summary-section">
@@ -1382,7 +1387,7 @@
             <span class="invoice-summary-operator">＋</span>
             <div class="invoice-summary-formula-item">発送作業売上<strong id="invoiceNetShippingRevenueTotal">0円</strong></div>
             <span class="invoice-summary-operator">＋</span>
-            <div class="invoice-summary-formula-item">調整金<strong id="invoiceGlobalAdjustmentTotal">0円</strong></div>
+            <div class="invoice-summary-formula-item">調整金売上（控除後）<strong id="invoiceGlobalAdjustmentTotal">0円</strong></div>
             <span class="invoice-summary-operator">＝</span>
             <div class="invoice-summary-formula-total">送料控除後売上<strong id="invoiceNetSalesTotal">0円</strong></div>
           </div>
@@ -6128,8 +6133,10 @@
       const actualShippingTotal = invoices.reduce((sum, invoice) => sum + invoiceActualShippingFee(invoice), 0);
       const shippingRevenueTotal = billedShippingTotal - actualShippingTotal;
       const adjustmentTotal = invoices.reduce((sum, invoice) => sum + invoiceAdjustmentFee(invoice) + invoiceGlobalAdjustmentFee(invoice), 0);
+      const excludedAdjustmentTotal = invoices.reduce((sum, invoice) => sum + invoiceExcludedAdjustmentFee(invoice), 0);
+      const adjustmentRevenue = adjustmentTotal - excludedAdjustmentTotal;
       const grandTotal = invoices.reduce((sum, invoice) => sum + invoiceGrandTotalValue(invoice), 0);
-      const netSalesTotal = inspectionTotal + shippingRevenueTotal + adjustmentTotal;
+      const netSalesTotal = inspectionTotal + shippingRevenueTotal + adjustmentRevenue;
 
       if (invoiceSummaryMonth) {
         const [year, monthNumber] = String(month || "").split("-");
@@ -6147,7 +6154,10 @@
       if (invoiceShippingFareTotal) invoiceShippingFareTotal.textContent = `${yen(billedShippingTotal)}円`;
       if (invoiceActualShippingTotal) invoiceActualShippingTotal.textContent = `${yen(actualShippingTotal)}円`;
       if (invoiceShippingWorkTotal) invoiceShippingWorkTotal.textContent = `${yen(shippingRevenueTotal)}円`;
-      if (invoiceGlobalAdjustmentTotal) invoiceGlobalAdjustmentTotal.textContent = `${yen(adjustmentTotal)}円`;
+      document.getElementById("invoiceAdjustmentGrossTotal").textContent = `${yen(adjustmentTotal)}円`;
+      document.getElementById("invoiceAdjustmentExcludedTotal").textContent = `${yen(excludedAdjustmentTotal)}円`;
+      document.getElementById("invoiceAdjustmentRevenueTotal").textContent = `${yen(adjustmentRevenue)}円`;
+      if (invoiceGlobalAdjustmentTotal) invoiceGlobalAdjustmentTotal.textContent = `${yen(adjustmentRevenue)}円`;
       invoiceGrandTotal.textContent = `${yen(grandTotal)}円`;
       if (invoiceNetInspectionTotal) invoiceNetInspectionTotal.textContent = `${yen(inspectionTotal)}円`;
       if (invoiceNetShippingRevenueTotal) invoiceNetShippingRevenueTotal.textContent = `${yen(shippingRevenueTotal)}円`;
@@ -6750,6 +6760,14 @@ function invoiceAdjustmentFee(invoice) {
   }
 
   return Object.values(invoice?.items || {}).reduce((sum, item) => sum + feeValue(item.adjustmentFee), 0);
+}
+
+function invoiceExcludedAdjustmentFee(invoice) {
+  const productAdjustments = Object.values(invoice?.items || {}).flatMap((item) =>
+    Object.values(item?.adjustments || {})
+  );
+  return [...productAdjustments, ...invoiceGlobalAdjustmentsForInvoice(invoice)]
+    .reduce((sum, item) => sum + (item?.taxable === false ? feeValue(item.amount) : 0), 0);
 }
 
 function invoiceGlobalAdjustmentFee(invoice) {
