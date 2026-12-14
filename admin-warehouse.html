@@ -334,9 +334,10 @@
       addProductButton.disabled = !locationId;
       qrButton.disabled = !locationId;
       if (!locationId) showProductForm(false);
+      const owner = selectedWarehouseMember();
       const items = locationId ? entries.filter(({ member, product }) => isShared
-        ? product.storageLocation === locationId && !product.warehouseBoxId
-        : member.uid === warehouseMember.value && product.warehouseBoxId === locationId) : [];
+        ? !product.warehouseBoxId && boxNameKey(product.storageLocation) === boxNameKey(locationId)
+        : member.uid === owner?.uid && productMatchesBox(product, owner[warehouseBoxesField()], locationId)) : [];
       document.getElementById("warehouseContentsStatus").textContent = locationId
         ? `登録済み ${items.length}点`
         : "保管先を選択してください。";
@@ -404,10 +405,23 @@
       });
     }
 
+    function productMatchesBox(product, boxes = {}, locationId) {
+      if (product.warehouseBoxId) return product.warehouseBoxId === locationId;
+      // The camera product editor can save a location name without a box ID.
+      const key = boxNameKey(product.storageLocation);
+      if (!key || sharedLocations.some((name) => boxNameKey(name) === key)) return false;
+      const matchingIds = Object.keys(boxes).filter((id) => boxNameKey(boxes[id]?.name) === key);
+      return matchingIds.length === 1 && matchingIds[0] === locationId;
+    }
+
+    function hasWarehouseShippingDate(value) {
+      return value != null && !["", "-", "－", "—", "未設定", "未登録"].includes(String(value).trim());
+    }
+
     function isWarehouseOnHand(product) {
-      return product && !product.shippedDate && !product.shippingDate
+      return product && !hasWarehouseShippingDate(product.shippedDate) && !hasWarehouseShippingDate(product.shippingDate)
         && !isShippedStatus(product.shippingStatus) && product.ebayStatus !== "shipped"
-        && (isWarehouseStoredProduct(product) || Boolean(product.storageLocation));
+        && (isWarehouseStoredProduct(product) || Boolean(product.warehouseBoxId || product.storageLocation));
     }
 
     function isWarehouseStoredProduct(product) {
