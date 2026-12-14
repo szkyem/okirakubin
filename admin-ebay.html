@@ -1217,6 +1217,12 @@
     }
   </style>
 <style>:root{--blue:#3f6652;--blue-soft:#edf5f0}body{background:linear-gradient(135deg,#6f927c 0%,#3f6652 100%)}.brand,.tab.active,.stat-value{color:#3f6652}.tab.active{border-bottom-color:#3f6652}.role-pill,.primary-btn{background:#3f6652}.primary-btn:hover{background:#315242}</style>
+  <script>
+    const warehouseParams = new URLSearchParams(location.search);
+    if (warehouseParams.has("warehouse") || warehouseParams.has("box") || warehouseParams.has("shelf")) {
+      location.replace("admin-warehouse.html" + location.search);
+    }
+  </script>
 </head>
 <body>
   <div id="loginView" class="login-page hidden">
@@ -4700,8 +4706,7 @@
       }
     }
     document.getElementById("warehouseQuickOpen").addEventListener("click", () => {
-      warehouseService = "ebay";
-      openWarehouseDialog();
+      location.href = "admin-warehouse.html?service=ebay";
     });
     warehouseDialog.addEventListener("close", () => {
       if (warehouseService === "camera") {
@@ -4918,7 +4923,7 @@
         if (!shared) await verifyWarehouseMember(owner, service);
         const { default: createQr } = await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
         if (shelf !== warehouseShelf.value || owner !== warehouseMember.value) return;
-        const url = new URL("admin-ebay.html", location.href);
+        const url = new URL("admin-warehouse.html", location.href);
         url.searchParams.set("service", service);
         if (shared) url.searchParams.set("shelf", shelf);
         else {

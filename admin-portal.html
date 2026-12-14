@@ -1239,7 +1239,6 @@
       <button class="tab" data-main-tab="pendingMembers">会員仮登録</button>
       <button class="tab" data-main-tab="inactiveMembers">非会員一覧</button>
       <button class="tab" data-main-tab="company">会社情報</button>
-      <a class="manual-tab" href="admin-ebay.html?warehouse=1">箱・保管場所管理</a>
     </nav>
 
     <section id="portalTopSection" class="section">
@@ -1247,7 +1246,8 @@
         <div><h2>サービス状況</h2><p class="muted">確認したいサービスの枠を押すと、管理画面が新しいタブで開きます。</p></div>
       </div>
       <div class="service-overview-grid">
-        <a class="service-overview-card camera" href="admin.html" target="_blank" rel="noopener" aria-label="カメラ発送代行の管理画面を新しいタブで開く">
+        <div>
+          <a class="service-overview-card camera" href="admin.html" target="_blank" rel="noopener" aria-label="カメラ発送代行の管理画面を新しいタブで開く">
           <div class="service-overview-title"><h3>カメラ発送代行</h3><span class="service-overview-open">管理画面を開く ↗</span></div>
           <div class="stats">
             <div class="stat-card"><div class="stat-label">カメラ会員</div><div id="portalCameraMembers" class="stat-value">0</div></div>
@@ -1255,7 +1255,10 @@
             <div class="stat-card"><div class="stat-label">未発送商品</div><div id="portalCameraUnshipped" class="stat-value">0</div></div>
           </div>
         </a>
-        <a class="service-overview-card ebay" href="admin-ebay.html" target="_blank" rel="noopener" aria-label="eBay発送代行の管理画面を新しいタブで開く">
+          <a class="manual-tab" href="admin-warehouse.html?service=camera" target="_blank" rel="noopener">カメラの保管管理・管理札発行 ↗</a>
+        </div>
+        <div>
+          <a class="service-overview-card ebay" href="admin-ebay.html" target="_blank" rel="noopener" aria-label="eBay発送代行の管理画面を新しいタブで開く">
           <div class="service-overview-title"><h3>eBay発送代行</h3><span class="service-overview-open">管理画面を開く ↗</span></div>
           <div class="stats">
             <div class="stat-card"><div class="stat-label">eBay会員</div><div id="portalEbayMembers" class="stat-value">0</div></div>
@@ -1263,6 +1266,8 @@
             <div class="stat-card"><div class="stat-label">未発送商品</div><div id="portalEbayUnshipped" class="stat-value">0</div></div>
           </div>
         </a>
+          <a class="manual-tab" href="admin-warehouse.html?service=ebay" target="_blank" rel="noopener">eBayの保管管理・管理札発行 ↗</a>
+        </div>
       </div>
       <div class="section-title-row" style="margin-top:30px;"><h2>請求状況</h2><span id="portalInvoiceMonth" class="role-pill"></span></div>
       <div class="stats">
