@@ -1132,6 +1132,16 @@
       .detail-actions { align-items: stretch; }
       .detail-invoice-input { width: 100%; }
     }
+    .shipping-sort-panel { display: grid; gap: 8px; margin: 12px 0 8px; }
+    .shipping-sort-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .shipping-sort-bar button { font: inherit; padding: 7px; border: 1px solid #a8bdb0; border-radius: 6px; background: white; color: #223d31; cursor: pointer; }
+    .shipping-sort-bar button[aria-pressed="true"], .shipping-sort-bar button.primary-btn { background: #315d4a; color: white; }
+    .shipping-sort-panel [role="status"]:empty { display: none; }
+    .shipping-sort-group th { background: #eef4f0; }
+    .shipping-sort-carrier { display: inline-block; border-radius: 5px; padding: 3px 7px; color: #223d31; }
+    .shipping-sort-carrier.air { background: #ffedba; }
+    .shipping-sort-carrier.dhl { background: #dcecfb; }
+    .shipping-sort-carrier.fedex { background: #eee2fa; }
   </style>
 </head>
 <body>
@@ -1286,11 +1296,7 @@
         <div class="table-actions">
           <input id="shippingBatchSearchInput" class="member-search" type="search" placeholder="会員・商品名・ナンバリングで検索" />
           <button class="secondary-btn" type="button" onclick="loadAllData()">再読み込み</button>
-          <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択中を発送済みにする</button>
-          <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択</button>
-          <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分を印刷</button>
           <label>出荷予定日 <input id="shippingBatchScheduledDate" type="date" /></label>
-          <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
         </div>
       </div>
       <p class="form-note">今日発送する商品を選択し、送り状作成後に追跡番号を同じ画面で入力してください。同梱商品は1つの発送単位としてまとめて処理されます。</p>
@@ -1308,6 +1314,18 @@
         <div id="yupackOcrPasteZone" class="ocr-paste-zone" tabindex="0">ここをクリックして Ctrl + V でスクショ画像を貼り付け</div>
         <textarea id="yupackOcrTextInput" class="ocr-textarea" placeholder="OCR結果テキストを貼り付けても照合できます"></textarea>
         <div id="yupackOcrResult" class="ocr-result hidden"></div>
+      </div>
+      <div class="shipping-sort-panel">
+        <nav id="shippingSortTabs" class="shipping-sort-bar" aria-label="発送の仕分け"></nav>
+        <div class="shipping-sort-bar">
+          <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択</button>
+          <label>作業日 <input id="shippingSortDate" type="date"></label>
+          <button id="shippingSortAssign" class="primary-btn" type="button">選択分を仕分ける</button>
+          <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
+          <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択分を発送済みにする</button>
+          <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分を印刷</button>
+        </div>
+        <div id="shippingSortMessage" role="status"></div>
       </div>
       <div class="table-wrap">
         <table>
@@ -1645,6 +1663,7 @@
 
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
+    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -1850,6 +1869,12 @@
     });
     document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
     const shippingBatchScheduledDate = document.getElementById("shippingBatchScheduledDate");
+    const shippingSorting = createShippingSorting({
+      shippingKey,
+      render: renderShippingBatch,
+      save: (updates) => update(ref(db), updates),
+      tbody: shippingBatchBody
+    });
     shippingBatchScheduledDate.addEventListener("change", renderShippingBatch);
     document.getElementById("shippingBatchPrintLabels").addEventListener("click", printSelectedShippingLabels);
 
@@ -3124,10 +3149,10 @@
     }
 
     function renderShippingBatch() {
-      shippingBatchUnitsCache = filterShippingBatchUnits(buildShippingBatchUnits());
+      shippingBatchUnitsCache = shippingSorting.filter(filterShippingBatchUnits(buildShippingBatchUnits()));
 
       if (!shippingBatchUnitsCache.length) {
-        shippingBatchBody.innerHTML = `<tr><td colspan="14"><div class="empty">発送依頼中の商品はありません。</div></td></tr>`;
+        shippingBatchBody.innerHTML = `<tr><td colspan="14"><div class="empty">対象の発送はありません。</div></td></tr>`;
         return;
       }
 
@@ -3144,6 +3169,7 @@
         const bundleText = unit.products.length > 1 ? `<div class="member-meta">同梱 ${escapeHtml(unit.products.length)}点</div>` : "";
 
         return `
+          ${shippingSorting.heading(unit, index)}
           <tr data-shipping-batch-index="${index}">
             <td><input type="checkbox" data-shipping-batch-check="${index}" /></td>
             <td>${escapeHtml(member.managementNumber || "-")}</td>
@@ -3155,6 +3181,7 @@
             <td>${escapeHtml(unit.displayNames)}${bundleText}</td>
             <td>${escapeHtml(unit.displayNumberings)}</td>
             <td>
+              <div class="member-meta">作業日：${escapeHtml(shippingSorting.workDate(unit) || "未仕分け")}</div>
               <button class="mini-btn" type="button" onclick="openShippingInfo('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button>
               ${shippingKey(product.shippingRequest) === "international" ? `<div class="member-meta">集荷予定日：${escapeHtml(product.pickupScheduledDate || "未設定")}</div>` : ""}
               ${shippingKey(product.shippingRequest) === "international" && product.internationalMethod === "label"
@@ -3164,7 +3191,7 @@
               ${shippingKey(product.shippingRequest) === "return" && product.returnMethod === "pickup" ? `<div class="member-meta">集荷依頼日時：${escapeHtml(formatPickupDateTime(product.returnPickupDateTime))}</div>` : ""}
             </td>
             <td>${thanksCardShippingHtml(unit.products)}</td>
-            <td>${escapeHtml(shippingDestinationName(product))}</td>
+            <td>${shippingSorting.destination(product, escapeHtml(shippingDestinationName(product)))}</td>
             <td>${escapeHtml(shippingDestinationPostalCode(product))}</td>
             <td>
               <select data-shipping-batch-status="${index}" onchange="updateShippingBatchPrice(${index})">
@@ -4074,6 +4101,7 @@
     }
 
     function shippingDestinationName(product) {
+      if (shippingKey(product?.shippingRequest) === "international" && shippingCarrierName(product)) return shippingCarrierName(product);
       if (shippingKey(product?.shippingRequest) === "return" && product?.returnMethod === "pickup") {
         return "集荷依頼";
       }

@@ -642,6 +642,15 @@ body{background:linear-gradient(135deg,#6f927c 0%,#3f6652 100%)}
             <option value="address">住所を指定して海外発送する</option>
           </select>
         </div>
+        <div class="form-group full">
+          <label for="internationalCarrierSelect">配送会社 <span class="required">必須</span></label>
+          <select id="internationalCarrierSelect">
+            <option value="">選択してください</option>
+            <option value="dhl">DHL</option>
+            <option value="fedex">FedEx</option>
+            <option value="air">国際エアパケット</option>
+          </select>
+        </div>
       </div>
 
       <div id="internationalPickupSection" class="form-group full" style="display:none;">
@@ -1914,6 +1923,11 @@ shippingForm.addEventListener("submit", async (event) => {
   const isInternationalRequest = requestType === "海外発送";
   const returnMethod = isReturnRequest ? returnMethodSelect.value : "";
   const internationalMethod = isInternationalRequest ? internationalMethodSelect.value : "";
+  const internationalCarrier = isInternationalRequest ? document.getElementById("internationalCarrierSelect").value : "";
+  if (isInternationalRequest && !["dhl", "fedex", "air"].includes(internationalCarrier)) {
+    alert("配送会社を選択してください。");
+    return;
+  }
   const isReturnLabel = isReturnRequest && returnMethod === "label";
   const isReturnPickup = isReturnRequest && returnMethod === "pickup";
   const isInternationalLabel = isInternationalRequest && internationalMethod === "label";
@@ -2030,6 +2044,7 @@ shippingForm.addEventListener("submit", async (event) => {
         ebayStatus: "requested",
         returnMethod: isReturnRequest ? returnMethod : "",
         internationalMethod: isInternationalRequest ? internationalMethod : "",
+        internationalCarrier,
         pickupScheduledDate,
         returnPickupDateTime: returnPickupDateTimeValue,
         returnPickupMemo: returnPickupMemoValue,
@@ -4061,6 +4076,7 @@ window.openShippingModal = function(type) {
 
   if (returnMethodSelect) returnMethodSelect.value = "address";
   if (internationalMethodSelect) internationalMethodSelect.value = "label";
+  document.getElementById("internationalCarrierSelect").value = "";
   try {
     updateShippingFormVisibility();
     document.getElementById("deliveryDate").min = earliestDeliveryDate();
@@ -4093,6 +4109,7 @@ function updateShippingFormVisibility() {
   const internationalMethodSection = document.getElementById("internationalMethodSection");
   if (internationalMethodSection) internationalMethodSection.style.display = isInternationalRequest ? "" : "none";
   if (internationalMethodSelect) internationalMethodSelect.required = isInternationalRequest;
+  document.getElementById("internationalCarrierSelect").required = isInternationalRequest;
   const internationalPickupSection = document.getElementById("internationalPickupSection");
   if (internationalPickupSection) internationalPickupSection.style.display = isInternationalRequest ? "" : "none";
   if (internationalPickupDate) {
