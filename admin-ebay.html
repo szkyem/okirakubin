@@ -1662,8 +1662,9 @@
         <button type="submit" class="primary-btn">箱を追加してQRを発行</button>
       </form>
       <p id="warehouseMessage" role="status"></p>
+      <h3>保管先の登録・変更候補</h3>
       <div id="warehouseCandidates"></div>
-      <h3>この保管場所の商品</h3>
+      <h3>この保管場所に登録済みの商品</h3>
       <ul id="warehouseContents"></ul>
       <button id="warehouseQrButton" class="secondary-btn" type="button">保管場所のQRを表示</button>
       <div id="warehouseQr"></div>
@@ -4759,6 +4760,10 @@
     });
     warehouseNumber.addEventListener("input", renderWarehouse);
 
+    function warehouseProductNumber(product) {
+      return String(product.numbering || product.orderNumber || product.sku || "").trim();
+    }
+
     function renderWarehouse() {
       const number = normalizeSearch(warehouseNumber.value);
       const entries = warehouseMembers.filter(eligibleWarehouseMember).flatMap((member) =>
@@ -4766,7 +4771,7 @@
           && (product.serviceType === "ebay" ? "ebay" : "camera") === warehouseService).map((product) => ({ member, product }))
       );
       const label = ({ member, product }) =>
-        [member.managementNumber, member.adminDisplayName || member.name, product.serviceType === "ebay" ? "eBay" : "カメラ", product.numbering, product.name || product.productName].filter(Boolean).join(" / ");
+        [member.managementNumber, member.adminDisplayName || member.name, product.serviceType === "ebay" ? "eBay" : "カメラ", warehouseProductNumber(product), product.name || product.productName].filter(Boolean).join(" / ");
       const locationId = warehouseShelf.value;
       const isShared = sharedLocations.includes(locationId);
       const items = locationId ? entries.filter(({ member, product }) => isShared
@@ -4779,17 +4784,19 @@
       }));
       const matches = number && locationId && warehouseMember.value ? entries.filter(({ member, product }) =>
         member.uid === warehouseMember.value && isWarehouseStoredProduct(product)
-          && normalizeSearch(product.numbering || product.orderNumber || product.sku || product.id) === number
+          && normalizeSearch(warehouseProductNumber(product)).includes(number)
       ) : [];
       const candidates = document.getElementById("warehouseCandidates");
       candidates.replaceChildren();
+      if (!number) candidates.textContent = "商品一覧に登録済みのナンバリングを入力してください。";
       if (number && !matches.length) candidates.textContent = warehouseMember.value && locationId
         ? "一致する保管商品がありません。" : "会員と保管先を選択してください。";
       matches.forEach((entry) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary-btn";
-        button.textContent = label(entry);
+        const previousLocation = entry.product.storageLocation || "未登録";
+        button.textContent = `${label(entry)}（保管先：${previousLocation}）`;
         button.addEventListener("click", async () => {
           const service = warehouseService;
           const box = isShared ? null : entry.member[warehouseBoxesField()][locationId];
@@ -4805,6 +4812,7 @@
             const now = Date.now();
             const result = await runTransaction(path, (product) => {
               if (!isWarehouseStoredProduct(product) || (product.serviceType === "ebay" ? "ebay" : "camera") !== service) return;
+              if (warehouseProductNumber(product) !== warehouseProductNumber(entry.product)) return;
               const previous = String(product.storageLocation || "");
               if (previous === shelf && (product.warehouseBoxId || "") === (box ? locationId : "")) return product;
               product.storageLocation = shelf;
@@ -4917,7 +4925,8 @@
         warehouseMessage.textContent = "QRを発行する保管場所を選択してください。";
         return;
       }
-      const title = `${warehouseServiceTitle()}・${shared ? name : `${member.adminDisplayName || member.name}・${name}`}`;
+      const memberName = shared ? "" : member.adminDisplayName || member.name;
+      const title = `${warehouseServiceTitle()}・${shared ? name : `${memberName}・${name}`}`;
       warehouseQr.textContent = "QRを作成中…";
       try {
         if (!shared) await verifyWarehouseMember(owner, service);
@@ -4936,12 +4945,27 @@
         const image = new Image();
         image.alt = `${title}のQRコード`;
         image.src = qr.createDataURL(5);
+        image.style.cssText = "width:132px;max-width:100%;height:auto;image-rendering:pixelated;";
         const download = document.createElement("a");
         download.href = image.src;
         download.download = `${title}.gif`;
         download.textContent = "QR画像を保存";
-        const caption = document.createElement("h3");
-        caption.textContent = title;
+        const caption = document.createElement("div");
+        caption.style.cssText = "width:100%;margin:12px 0;font-family:system-ui,sans-serif;overflow-wrap:anywhere;";
+        const serviceLabel = document.createElement("div");
+        serviceLabel.textContent = warehouseServiceTitle() + "発送代行";
+        serviceLabel.style.cssText = "font-size:14px;font-weight:500;";
+        caption.append(serviceLabel);
+        if (memberName) {
+          const memberLabel = document.createElement("div");
+          memberLabel.textContent = memberName;
+          memberLabel.style.cssText = "font-size:28px;font-weight:700;line-height:1.25;";
+          caption.append(memberLabel);
+        }
+        const boxLabel = document.createElement("div");
+        boxLabel.textContent = name;
+        boxLabel.style.cssText = "font-size:40px;font-weight:800;line-height:1.2;";
+        caption.append(boxLabel);
         const print = document.createElement("button");
         print.type = "button";
         print.className = "secondary-btn";
@@ -4953,7 +4977,9 @@
             return;
           }
           const copy = page.document.createElement("img");
+          page.document.title = title;
           copy.alt = image.alt;
+          copy.style.cssText = "width:32mm;height:auto;image-rendering:pixelated;";
           copy.onload = () => { page.focus(); page.print(); };
           page.document.body.append(caption.cloneNode(true), copy);
           copy.src = image.src;
