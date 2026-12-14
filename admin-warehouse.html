@@ -69,9 +69,12 @@
       <details class="warehouse-panel">
         <summary>新しい箱を追加</summary>
         <form id="warehouseBoxForm" class="inline-actions">
+          <label>対象会員<select id="warehouseBoxMember" required></select></label>
           <label>箱名 <input id="warehouseBoxName" maxlength="40" placeholder="例：箱1" required></label>
-          <button type="submit" class="primary-btn">箱を追加</button>
+          <button id="warehouseBoxSubmit" type="submit" class="primary-btn" disabled>箱を追加</button>
         </form>
+        <p id="warehouseBoxNames"></p>
+        <p id="warehouseBoxStatus" role="status"></p>
       </details>
     </section>
 
@@ -232,11 +235,40 @@
       }
     }
     const sharedLocations = ["外1", "外2", "外3"];
-    function updateWarehouseOptions(memberUid = warehouseMember.value, locationId = warehouseShelf.value) {
-      const choices = warehouseMembers.filter(eligibleWarehouseMember);
-      warehouseMember.replaceChildren(new Option("会員を選択", ""), ...choices.map((member) =>
-        new Option([member.managementNumber, member.adminDisplayName || member.name].filter(Boolean).join(" / "), member.uid)
+    const boxMemberSelect = document.getElementById("warehouseBoxMember");
+    const boxSubmit = document.getElementById("warehouseBoxSubmit");
+    const boxStatus = document.getElementById("warehouseBoxStatus");
+    const memberLabel = (member) => [member.managementNumber, member.adminDisplayName || member.name].filter(Boolean).join(" / ");
+    const boxOwner = () => warehouseMembers.find((member) => member.uid === boxMemberSelect.value && eligibleWarehouseMember(member));
+    function fillMemberOptions(select) {
+      select.replaceChildren(new Option("会員を選択", ""), ...warehouseMembers.filter(eligibleWarehouseMember).map((member) =>
+        new Option(memberLabel(member), member.uid)
       ));
+    }
+
+    function boxNameKey(value) {
+      const name = String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+      const numbered = name.match(/^(箱|外)?(\d+)$/);
+      if (!numbered) return name;
+      const number = numbered[2].replace(/^0+(?=\d)/, "");
+      return (numbered[1] || "箱") + number;
+    }
+
+    function renderBoxOwner() {
+      const member = boxOwner();
+      const names = Object.values(member?.[warehouseBoxesField()] || {}).map((box) => box.name);
+      boxSubmit.disabled = !member;
+      document.getElementById("warehouseBoxNames").textContent = member
+        ? (names.length ? "登録済みの箱：" + names.join("、") : "登録済みの箱はありません。")
+        : "箱を追加する会員を選択してください。";
+    }
+    boxMemberSelect.addEventListener("change", () => {
+      boxStatus.textContent = "";
+      renderBoxOwner();
+    });
+
+    function updateWarehouseOptions(memberUid = warehouseMember.value, locationId = warehouseShelf.value) {
+      fillMemberOptions(warehouseMember);
       warehouseMember.value = memberUid;
       const member = selectedWarehouseMember();
       warehouseShelf.replaceChildren(new Option("保管先を選択", ""), ...sharedLocations.map((name) => new Option(name, name)),
@@ -263,6 +295,8 @@
       const boxId = params.get("box") || "";
       const owner = boxId ? params.get("member") || "" : "";
       const shared = params.get("shelf") || "";
+      fillMemberOptions(boxMemberSelect);
+      renderBoxOwner();
       updateWarehouseOptions(owner, boxId || shared);
       // A shared location can be viewed before choosing the owner of the product to add.
       showProductForm(Boolean((boxId || shared) && warehouseShelf.value));
@@ -385,28 +419,38 @@
 
     document.getElementById("warehouseBoxForm").addEventListener("submit", async (event) => {
       event.preventDefault();
-      const member = selectedWarehouseMember();
+      const member = boxOwner();
       const input = document.getElementById("warehouseBoxName");
       const name = input.value.normalize("NFKC").trim();
-      if (!member || !name || sharedLocations.includes(name)) {
-        warehouseMessage.textContent = "会員を選び、共用場所と異なる箱名を入力してください。";
+      const key = boxNameKey(name);
+      if (!member || !key || sharedLocations.some((location) => boxNameKey(location) === key)) {
+        boxStatus.textContent = "対象会員を選び、共用場所と異なる箱名を入力してください。";
         return;
       }
-      const button = event.submitter;
-      button.disabled = true;
+      boxSubmit.disabled = true;
+      boxMemberSelect.disabled = true;
+      input.disabled = true;
+      boxStatus.textContent = "";
       try {
         const service = warehouseService;
         const field = warehouseBoxesField();
         await verifyWarehouseMember(member.uid, service);
         const path = ref(db, `memberSettings/${member.uid}/${field}`);
-        await get(path);
+        const latest = (await get(path)).val() || {};
+        member[field] = latest;
+        if (Object.values(latest).some((box) => boxNameKey(box.name) === key)) {
+          throw new Error("この会員には同じ名前・番号の箱がすでにあります。");
+        }
         const id = crypto.randomUUID();
         const createdAt = Date.now();
         const saved = await runTransaction(path, (boxes) => {
-          if (Object.values(boxes || {}).some((box) => normalizeSearch(box.name) === normalizeSearch(name))) return;
+          if (Object.values(boxes || {}).some((box) => boxNameKey(box.name) === key)) return;
           return { ...boxes, [id]: { name, createdAt } };
         });
-        if (!saved.committed) throw new Error("同じ名前の箱がすでにあります。");
+        if (!saved.committed) {
+          member[field] = saved.snapshot.val() || {};
+          throw new Error("この会員には同じ名前・番号の箱がすでにあります。");
+        }
         member[field] = saved.snapshot.val();
         input.value = "";
         updateWarehouseOptions(member.uid, id);
@@ -414,11 +458,13 @@
         warehouseNumber.value = "";
         showProductForm(false);
         renderWarehouse();
-        warehouseMessage.textContent = `「${name}」を追加しました。管理札は「既存の箱・保管場所のQRを発行」から表示できます。`;
+        boxStatus.textContent = `${memberLabel(member)} に「${name}」を追加しました。`;
       } catch (error) {
-        warehouseMessage.textContent = error.message || "箱を追加できませんでした。";
+        boxStatus.textContent = error.message || "箱を追加できませんでした。";
       } finally {
-        button.disabled = false;
+        boxMemberSelect.disabled = false;
+        input.disabled = false;
+        renderBoxOwner();
       }
     });
 
@@ -456,7 +502,7 @@
         warehouseMessage.textContent = "QRを発行する保管場所を選択してください。";
         return;
       }
-      const memberName = shared ? "" : member.adminDisplayName || member.name;
+      const memberName = shared ? "" : memberLabel(member);
       const title = `${warehouseServiceTitle()}・${shared ? name : `${memberName}・${name}`}`;
       warehouseQr.textContent = "QRを作成中…";
       try {

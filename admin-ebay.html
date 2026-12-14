@@ -4991,6 +4991,10 @@
     }
 
     function setMainTab(tabName, options = {}) {
+      if (tabName === "warehouse") {
+        location.href = "admin-warehouse.html?service=ebay";
+        return;
+      }
       if (tabName === "ebay") {
         window.location.href = "admin-ebay.html";
         return;
