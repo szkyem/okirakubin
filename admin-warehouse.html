@@ -21,6 +21,11 @@
     .primary-btn { color: white; background: #245846; border: 1px solid #245846; border-radius: 6px; }
     #warehouseCandidates button { text-align: left; }
     .inline-actions { align-items: end; }
+    .warehouse-panel { margin-top: 18px; }
+    .warehouse-panel h3 { margin: 0 0 10px; }
+    details.warehouse-panel { border-top: 1px solid #dae1ea; padding-top: 14px; }
+    summary { cursor: pointer; font-weight: 700; }
+    #warehouseCandidates { display: grid; gap: 6px; margin-top: 10px; }
   </style>
 </head>
 <body>
@@ -40,20 +45,34 @@
       <div class="form-grid">
         <label>会員<select id="warehouseMember"></select></label>
         <label>保管先<select id="warehouseShelf"></select></label>
-        <label>商品番号<input id="warehouseNumber" type="search" autocomplete="off" placeholder="登録済みのナンバリングを検索" /></label>
-        <label>商品番号を撮影して読み取る<input id="warehousePhoto" type="file" accept="image/*" capture="environment" /></label>
       </div>
-      <form id="warehouseBoxForm" class="inline-actions">
-        <label>追加する箱名 <input id="warehouseBoxName" maxlength="40" placeholder="例：箱1" required /></label>
-        <button type="submit" class="primary-btn">箱を追加してQRを発行</button>
-      </form>
       <p id="warehouseMessage" role="status"></p>
-      <h3>保管先の登録・変更候補</h3>
-      <div id="warehouseCandidates"></div>
-      <h3>この保管場所に登録済みの商品</h3>
-      <ul id="warehouseContents"></ul>
-      <button id="warehouseQrButton" class="secondary-btn" type="button">保管場所のQRを表示</button>
-      <div id="warehouseQr"></div>
+      <section class="warehouse-panel" aria-labelledby="warehouseContentsTitle">
+        <h3 id="warehouseContentsTitle">この保管場所の商品</h3>
+        <p id="warehouseContentsStatus"></p>
+        <button id="warehouseAddProduct" class="primary-btn" type="button" aria-controls="warehouseProductForm" aria-expanded="false">商品を追加</button>
+        <div id="warehouseProductForm" hidden>
+          <div class="form-grid">
+            <label>商品番号<input id="warehouseNumber" type="search" autocomplete="off" placeholder="登録済みのナンバリングを検索"></label>
+            <label>商品番号を撮影して読み取る<input id="warehousePhoto" type="file" accept="image/*" capture="environment"></label>
+          </div>
+          <div id="warehouseCandidates"></div>
+        </div>
+        <ul id="warehouseContents"></ul>
+      </section>
+      <details class="warehouse-panel">
+        <summary>既存の箱・保管場所のQRを発行</summary>
+        <p>上で保管先を選択して、管理札を表示・印刷できます。</p>
+        <button id="warehouseQrButton" class="secondary-btn" type="button">QR管理札を表示</button>
+        <div id="warehouseQr"></div>
+      </details>
+      <details class="warehouse-panel">
+        <summary>新しい箱を追加</summary>
+        <form id="warehouseBoxForm" class="inline-actions">
+          <label>箱名 <input id="warehouseBoxName" maxlength="40" placeholder="例：箱1" required></label>
+          <button type="submit" class="primary-btn">箱を追加</button>
+        </form>
+      </details>
     </section>
 
   </main>
@@ -226,12 +245,27 @@
       if (!warehouseShelf.value) warehouseShelf.selectedIndex = 0;
     }
 
+    const addProductButton = document.getElementById("warehouseAddProduct");
+    const productForm = document.getElementById("warehouseProductForm");
+    const qrButton = document.getElementById("warehouseQrButton");
+    function showProductForm(open) {
+      productForm.hidden = !open;
+      addProductButton.setAttribute("aria-expanded", String(open));
+      addProductButton.textContent = open ? "商品登録を閉じる" : "商品を追加";
+    }
+    addProductButton.addEventListener("click", () => {
+      showProductForm(productForm.hidden);
+      if (!productForm.hidden) warehouseNumber.focus();
+    });
+
     function openWarehouseFromUrl() {
       const params = new URLSearchParams(location.search);
       const boxId = params.get("box") || "";
       const owner = boxId ? params.get("member") || "" : "";
       const shared = params.get("shelf") || "";
       updateWarehouseOptions(owner, boxId || shared);
+      // A shared location can be viewed before choosing the owner of the product to add.
+      showProductForm(Boolean((boxId || shared) && warehouseShelf.value));
       renderWarehouse();
       if ((boxId || shared) && !warehouseShelf.value) warehouseMessage.textContent = "QRの保管場所が見つかりません。";
     }
@@ -239,10 +273,12 @@
     warehouseMember.addEventListener("change", () => {
       updateWarehouseOptions(warehouseMember.value, sharedLocations.includes(warehouseShelf.value) ? warehouseShelf.value : "");
       warehouseQr.replaceChildren();
+      warehouseNumber.value = "";
       renderWarehouse();
     });
     warehouseShelf.addEventListener("change", () => {
       warehouseQr.replaceChildren();
+      warehouseNumber.value = "";
       renderWarehouse();
     });
     warehouseNumber.addEventListener("input", renderWarehouse);
@@ -261,9 +297,15 @@
         [member.managementNumber, member.adminDisplayName || member.name, product.serviceType === "ebay" ? "eBay" : "カメラ", warehouseProductNumber(product), product.name || product.productName].filter(Boolean).join(" / ");
       const locationId = warehouseShelf.value;
       const isShared = sharedLocations.includes(locationId);
+      addProductButton.disabled = !locationId;
+      qrButton.disabled = !locationId;
+      if (!locationId) showProductForm(false);
       const items = locationId ? entries.filter(({ member, product }) => isShared
         ? product.storageLocation === locationId && !product.warehouseBoxId
         : member.uid === warehouseMember.value && product.warehouseBoxId === locationId) : [];
+      document.getElementById("warehouseContentsStatus").textContent = locationId
+        ? `登録済み ${items.length}点`
+        : "保管先を選択してください。";
       document.getElementById("warehouseContents").replaceChildren(...items.map((entry) => {
         const item = document.createElement("li");
         item.textContent = label(entry);
@@ -275,7 +317,7 @@
       ) : [];
       const candidates = document.getElementById("warehouseCandidates");
       candidates.replaceChildren();
-      if (!number) candidates.textContent = "商品一覧に登録済みのナンバリングを入力してください。";
+      if (!number) candidates.textContent = warehouseMember.value ? "登録済みのナンバリングを入力してください。" : "商品の会員を選択してください。";
       if (number && !matches.length) candidates.textContent = warehouseMember.value && locationId
         ? "一致する保管商品がありません。" : "会員と保管先を選択してください。";
       matches.forEach((entry) => {
@@ -288,7 +330,7 @@
           const service = warehouseService;
           const box = isShared ? null : entry.member[warehouseBoxesField()][locationId];
           const shelf = isShared ? locationId : box?.name;
-          if (!shelf || !confirm(`${label(entry)} を「${shelf}」に登録しますか？`)) return;
+          if (!shelf || !confirm(`${label(entry)}\n保管先：${previousLocation} → ${shelf}\nこの内容で登録しますか？`)) return;
           button.disabled = true;
           try {
             const actorUid = currentUser?.uid;
@@ -368,9 +410,11 @@
         member[field] = saved.snapshot.val();
         input.value = "";
         updateWarehouseOptions(member.uid, id);
+        warehouseQr.replaceChildren();
+        warehouseNumber.value = "";
+        showProductForm(false);
         renderWarehouse();
-        warehouseMessage.textContent = `「${name}」を追加しました。`;
-        await showWarehouseQr();
+        warehouseMessage.textContent = `「${name}」を追加しました。管理札は「既存の箱・保管場所のQRを発行」から表示できます。`;
       } catch (error) {
         warehouseMessage.textContent = error.message || "箱を追加できませんでした。";
       } finally {
@@ -400,7 +444,7 @@
       }
     });
 
-    document.getElementById("warehouseQrButton").addEventListener("click", showWarehouseQr);
+    qrButton.addEventListener("click", showWarehouseQr);
     async function showWarehouseQr() {
       const shelf = warehouseShelf.value;
       const owner = warehouseMember.value;
