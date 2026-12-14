@@ -260,6 +260,14 @@
 
     .stat-card.neutral-hi .stat-value { color: #64748b; }
 
+    .warehouse-service-links {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .warehouse-service-links a { white-space: normal; text-align: center; }
+
     .service-overview-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1255,7 +1263,6 @@
             <div class="stat-card"><div class="stat-label">未発送商品</div><div id="portalCameraUnshipped" class="stat-value">0</div></div>
           </div>
         </a>
-          <a class="manual-tab" href="admin-warehouse.html?service=camera" target="_blank" rel="noopener">カメラの保管管理・管理札発行 ↗</a>
         </div>
         <div>
           <a class="service-overview-card ebay" href="admin-ebay.html" target="_blank" rel="noopener" aria-label="eBay発送代行の管理画面を新しいタブで開く">
@@ -1266,9 +1273,12 @@
             <div class="stat-card"><div class="stat-label">未発送商品</div><div id="portalEbayUnshipped" class="stat-value">0</div></div>
           </div>
         </a>
-          <a class="manual-tab" href="admin-warehouse.html?service=ebay" target="_blank" rel="noopener">eBayの保管管理・管理札発行 ↗</a>
         </div>
       </div>
+      <nav class="warehouse-service-links" aria-label="サービス別の保管管理">
+        <a class="manual-tab" href="admin-warehouse.html?service=camera" target="_blank" rel="noopener">カメラの保管管理・管理札発行 ↗</a>
+        <a class="manual-tab" href="admin-warehouse.html?service=ebay" target="_blank" rel="noopener">eBayの保管管理・管理札発行 ↗</a>
+      </nav>
       <div class="section-title-row" style="margin-top:30px;"><h2>請求状況</h2><span id="portalInvoiceMonth" class="role-pill"></span></div>
       <div class="stats">
         <div class="stat-card"><div class="stat-label">カメラ請求書</div><div id="portalCameraInvoices" class="stat-value">0</div><div id="portalCameraInvoiceAmount" style="font-size:20px;font-weight:800;margin:5px 0;"></div><div id="portalCameraReceived" class="muted"></div></div>

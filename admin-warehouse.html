@@ -11,6 +11,9 @@
     section { background: white; padding: 20px; border: 1px solid #dae1ea; border-radius: 12px; }
     h1, h2 { margin: 12px 0; }
     nav, .inline-actions, #warehouseQr { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+    .service-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .service-links a { padding: 10px; border: 1px solid #dae1ea; border-radius: 6px; text-align: center; }
+    .service-links a[aria-current="page"] { background: #245846; color: white; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); gap: 12px; }
     label { display: grid; gap: 4px; }
     input, select, button { font: inherit; padding: 8px; min-width: 0; }
@@ -25,6 +28,10 @@
   <main>
     <nav><a href="admin-portal.html">総合トップ</a><a id="serviceAdmin">サービス管理画面</a></nav>
     <h1>保管場所・管理札発行</h1>
+    <nav class="service-links" aria-label="サービス別の保管管理">
+      <a id="warehouseCameraLink" href="admin-warehouse.html?service=camera">カメラ発送代行</a>
+      <a id="warehouseEbayLink" href="admin-warehouse.html?service=ebay">eBay発送代行</a>
+    </nav>
     <p id="pageStatus" role="status">管理者権限を確認しています…</p>
     <button id="signIn" type="button" hidden>Googleでログイン</button>
     <section id="warehouseSection" aria-labelledby="warehouseTitle" hidden>
@@ -449,6 +456,8 @@
     const pageStatus = document.getElementById("pageStatus");
     const signIn = document.getElementById("signIn");
     const section = document.getElementById("warehouseSection");
+    document.getElementById(warehouseService === "camera" ? "warehouseCameraLink" : "warehouseEbayLink")
+      .setAttribute("aria-current", "page");
     document.getElementById("serviceAdmin").href = warehouseService === "camera" ? "admin.html" : "admin-ebay.html";
     document.getElementById("warehouseTitle").textContent = warehouseServiceTitle() + "発送代行の保管場所";
     signIn.addEventListener("click", async () => {
