@@ -647,6 +647,7 @@ body{background:linear-gradient(135deg,#6f927c 0%,#3f6652 100%)}
       <div id="internationalPickupSection" class="form-group full" style="display:none;">
         <label for="internationalPickupDate">集荷予定日 <span class="required">必須</span></label>
         <input id="internationalPickupDate" type="date">
+        <small id="internationalCutoffHelp"></small>
       </div>
 
       <div class="shipping-destination-section">
@@ -684,12 +685,13 @@ body{background:linear-gradient(135deg,#6f927c 0%,#3f6652 100%)}
         </div>
 
         <div class="form-group delivery-option-field">
-          <label>配送希望日</label>
-          <input id="deliveryDate" type="date">
+          <label>配達希望日</label>
+          <input id="deliveryDate" type="date" aria-describedby="deliveryDateHelp">
+          <small id="deliveryDateHelp">空欄は「希望なし」です。ご希望がある場合のみ、カレンダーで翌日以降を選択してください。</small>
         </div>
 
         <div class="form-group delivery-option-field">
-          <label>配送希望時間</label>
+          <label>配達時間帯</label>
           <select id="deliveryTime">
             <option value="">なし</option>
             <option value="午前中">午前中</option>
@@ -1926,6 +1928,15 @@ shippingForm.addEventListener("submit", async (event) => {
     return;
   }
   const pickupScheduledDate = isInternationalRequest ? internationalPickupDate.value : "";
+  if (pickupScheduledDate) {
+    const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
+    internationalPickupDate.min = cutoff.earliest;
+    if (pickupScheduledDate < cutoff.earliest) {
+      showShippingError(`海外発送は前日の ${cutoff.time}（日本時間）で受付終了です。${cutoff.earliest} 以降を選択してください。`);
+      internationalPickupDate.focus();
+      return;
+    }
+  }
   if (isInternationalRequest && !pickupScheduledDate) {
     showShippingError("集荷予定日を入力してください。");
     internationalPickupDate.focus();
@@ -1944,6 +1955,14 @@ shippingForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  const deliveryDateInput = document.getElementById("deliveryDate");
+  deliveryDateInput.min = earliestDeliveryDate();
+  if (!isAddresslessRequest && deliveryDateInput.value && deliveryDateInput.value < deliveryDateInput.min) {
+    showShippingError("配達希望日は翌日以降を選択してください。");
+    deliveryDateInput.focus();
+    return;
+  }
+
   const destination = isAddresslessRequest ? {} : {
     name: document.getElementById("destName").value.trim(),
     postalCode: document.getElementById("destPostalCode").value.trim(),
@@ -1951,7 +1970,7 @@ shippingForm.addEventListener("submit", async (event) => {
     address: document.getElementById("destAddress").value.trim(),
     building: document.getElementById("destBuilding").value.trim(),
     phone: document.getElementById("destPhone").value.trim(),
-    deliveryDate: document.getElementById("deliveryDate").value,
+    deliveryDate: deliveryDateInput.value,
     deliveryTime: document.getElementById("deliveryTime").value,
     note: document.getElementById("shippingNote").value.trim()
   };
@@ -4043,6 +4062,7 @@ window.openShippingModal = function(type) {
   if (internationalMethodSelect) internationalMethodSelect.value = "label";
   try {
     updateShippingFormVisibility();
+    document.getElementById("deliveryDate").min = earliestDeliveryDate();
     shippingModalBackdrop.classList.add("show");
   } catch (error) {
     console.error("発送依頼画面の表示に失敗しました。", error);
@@ -4074,7 +4094,12 @@ function updateShippingFormVisibility() {
   if (internationalMethodSelect) internationalMethodSelect.required = isInternationalRequest;
   const internationalPickupSection = document.getElementById("internationalPickupSection");
   if (internationalPickupSection) internationalPickupSection.style.display = isInternationalRequest ? "" : "none";
-  if (internationalPickupDate) internationalPickupDate.required = isInternationalRequest;
+  if (internationalPickupDate) {
+    internationalPickupDate.required = isInternationalRequest;
+    const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
+    internationalPickupDate.min = isInternationalRequest ? cutoff.earliest : "";
+    document.getElementById("internationalCutoffHelp").textContent = `受付締切は集荷予定日の前日 ${cutoff.time}（日本時間）です。`;
+  }
   const yuPacketPreferenceSection = document.getElementById("yuPacketPreferenceSection");
   if (yuPacketPreferenceSection) yuPacketPreferenceSection.style.display = isDomesticRequest ? "" : "none";
   const preferYuPacketInput = document.getElementById("preferYuPacket");
@@ -5648,8 +5673,8 @@ function shippingDetailHtml(product) {
         ${isInternationalRequest ? `<div class="detail-label">集荷予定日</div><div>${escapeHtml(product.pickupScheduledDate || "-")}</div>` : ""}
         ${isInternationalLabel ? `<div class="detail-label">ラベル発行時「バッテリーあり」にチェックを入れたか</div><div>${escapeHtml(product.batteryLabelCheck || "-")}</div>` : ""}
         <div class="detail-label">状態</div><div>${isShippedStatus(product.shippingStatus) ? product.shippingStatus === "cash_on_delivery" ? "着払い発送" : "発送完了" : "発送作業中"}</div>
-        <div class="detail-label">配送希望日</div><div>${escapeHtml(destination.deliveryDate || "-")}</div>
-        <div class="detail-label">配送希望時間</div><div>${escapeHtml(destination.deliveryTime || "-")}</div>
+        <div class="detail-label">配達希望日</div><div>${escapeHtml(destination.deliveryDate || "-")}</div>
+        <div class="detail-label">配達時間帯</div><div>${escapeHtml(destination.deliveryTime || "-")}</div>
         <div class="detail-label">備考</div><div>${escapeHtml(destination.note || "-")}</div>
         ${isReturnLabel ? `<div class="detail-label">ラベル発送メモ</div><div>${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
         ${isInternationalLabel ? `<div class="detail-label">ラベル発送メモ</div><div>${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
@@ -5865,6 +5890,19 @@ function yen(value) {
 
 function lineBreaks(value) {
   return escapeHtml(value || "").replace(/\n/g, "<br>");
+}
+
+function internationalShippingWindow(configuredTime, now = Date.now()) {
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(configuredTime || "") ? configuredTime : "17:00";
+  const japanNow = new Date(now + 9 * 60 * 60 * 1000).toISOString();
+  const days = japanNow.slice(11, 16) >= time ? 2 : 1;
+  const earliest = new Date(now + (9 + days * 24) * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { time, earliest };
+}
+
+function earliestDeliveryDate(now = Date.now()) {
+  const japanTomorrow = new Date(now + (9 + 24) * 60 * 60 * 1000);
+  return japanTomorrow.toISOString().slice(0, 10);
 }
 
 function todayString() {

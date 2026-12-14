@@ -1591,6 +1591,9 @@
           振込先情報
           <textarea id="bankInfoInput" placeholder="銀行名、支店名、種別、口座番号、名義など"></textarea>
         </label>
+        <label>海外発送の前日受付締切（日本時間）
+          <input id="internationalShippingCutoff" type="time" value="17:00" />
+        </label>
         <div class="announcement-actions">
           <button class="primary-btn" onclick="saveCompanyInfo()">保存する</button>
         </div>
@@ -6219,6 +6222,7 @@
 
     function renderCompanyInfo() {
       if (companyInfoInput) companyInfoInput.value = companyInfoCache.companyText || "";
+      document.getElementById("internationalShippingCutoff").value = companyInfoCache.internationalShippingCutoff || "17:00";
       if (bankInfoInput) bankInfoInput.value = companyInfoCache.bankText || "";
     }
 
@@ -7282,9 +7286,15 @@ function firstInvoiceDate(item) {
         const companyText = companyInfoInput?.value || "";
         const bankText = bankInfoInput?.value || "";
 
-        await set(ref(db, "settings/companyInfo"), {
+        const internationalShippingCutoff = document.getElementById("internationalShippingCutoff").value;
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(internationalShippingCutoff)) {
+          showError(appError, "海外発送の受付締切を入力してください。");
+          return;
+        }
+        await update(ref(db, "settings/companyInfo"), {
           companyText,
           bankText,
+          internationalShippingCutoff,
           updatedAt: Date.now(),
           updatedBy: currentUser?.uid || "",
           updatedByEmail: currentUser?.email || ""
@@ -8728,8 +8738,8 @@ function firstInvoiceDate(item) {
         company: "会社名など",
         phone: "電話番号",
         phoneNumber: "電話番号",
-        deliveryDate: "配送希望日",
-        deliveryTime: "配送希望時間",
+        deliveryDate: "配達希望日",
+        deliveryTime: "配達時間帯",
         note: "備考"
       };
 
