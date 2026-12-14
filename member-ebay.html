@@ -4098,7 +4098,7 @@ function updateShippingFormVisibility() {
     internationalPickupDate.required = isInternationalRequest;
     const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
     internationalPickupDate.min = isInternationalRequest ? cutoff.earliest : "";
-    document.getElementById("internationalCutoffHelp").textContent = `受付締切は集荷予定日の前日 ${cutoff.time}（日本時間）です。`;
+    document.getElementById("internationalCutoffHelp").textContent = `（翌日の集荷をご希望の場合は、前日の ${cutoff.time} より前に発送依頼を作成してください。日本時間）`;
   }
   const yuPacketPreferenceSection = document.getElementById("yuPacketPreferenceSection");
   if (yuPacketPreferenceSection) yuPacketPreferenceSection.style.display = isDomesticRequest ? "" : "none";
