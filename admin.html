@@ -1175,6 +1175,10 @@
           <div class="stat-label">会員</div>
           <div id="totalMembers" class="stat-value">0</div>
         </div>
+        <a class="stat-card" href="admin-ebay.html?warehouse=1&amp;service=camera">
+          <span class="stat-label">保管場所管理</span>
+          <span class="stat-value">開く</span>
+        </a>
         <div class="stat-card">
           <div class="stat-label">登録済み商品</div>
           <div id="totalRegistered" class="stat-value">0</div>
@@ -2853,6 +2857,7 @@
                 <tr>
                   <th>商品名</th>
                   <th>ナンバリング</th>
+                  <th>保管場所</th>
                   <th>作業依頼</th>
                   <th>情報</th>
                   <th>こだわり欄</th>
@@ -2867,6 +2872,7 @@
                   <tr>
                     <td>${escapeHtml(product.name || "-")}</td>
                     <td>${escapeHtml(product.numbering || "-")}</td>
+                    <td>${escapeHtml(product.storageLocation || "－")}</td>
                     <td>${escapeHtml(product.workRequest || "-")}</td>
                     <td><button class="mini-btn" onclick="openInfoModal('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button></td>
                     <td>${preferenceButton(member.uid, product)}</td>
@@ -2893,6 +2899,7 @@
                   <th>発送</th>
                   <th>商品名</th>
                   <th>ナンバリング</th>
+                  <th>保管場所</th>
                   <th>作業依頼</th>
                   <th>商品情報</th>
                   <th>発送情報</th>
@@ -2908,6 +2915,7 @@
                     <td>${shippingCellHtml(product)}</td>
                     <td>${productNameCell(product)}</td>
                     <td>${productNumberingCell(product)}</td>
+                    <td>${escapeHtml(product.storageLocation || "－")}</td>
                     <td>${escapeHtml(product.workRequest || "-")}</td>
                     <td><button class="mini-btn" onclick="openInfoModal('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button></td>
                     <td>${shippingInfoButtonHtml(member.uid, product)}</td>
