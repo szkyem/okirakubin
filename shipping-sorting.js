@@ -111,10 +111,10 @@ export function createShippingSorting({ shippingKey, render, save, tbody }) {
       visible = byGroup.flat();
       return visible;
     },
-    heading(unit, index) {
+    heading(unit, index, columnCount) {
       const id = group(unit);
       return index === 0 || group(visible[index - 1]) !== id
-        ? '<tr class="shipping-sort-group"><th colspan="14" scope="row">' + groups[id] + '</th></tr>' : "";
+        ? '<tr class="shipping-sort-group"><th colspan="' + columnCount + '" scope="row">' + groups[id] + '</th></tr>' : "";
     },
     workDate(unit) { return scheduledDate(unit.parent); },
     destination(product, fallback) {

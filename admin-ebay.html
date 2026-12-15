@@ -1462,6 +1462,7 @@
               <th>発送</th>
               <th>商品名</th>
               <th>ナンバリング</th>
+              <th>保管場所</th>
               <th>発送情報</th>
               <th>サンクスカード</th>
               <th>発送先氏名</th>
@@ -1770,7 +1771,7 @@
 
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
-    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js";
+    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=2";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -3649,7 +3650,7 @@
       shippingBatchUnitsCache = shippingSorting.filter(filterShippingBatchUnits(buildShippingBatchUnits()));
 
       if (!shippingBatchUnitsCache.length) {
-        shippingBatchBody.innerHTML = `<tr><td colspan="14"><div class="empty">対象の発送はありません。</div></td></tr>`;
+        shippingBatchBody.innerHTML = `<tr><td colspan="15"><div class="empty">対象の発送はありません。</div></td></tr>`;
         return;
       }
 
@@ -3666,7 +3667,7 @@
         const bundleText = unit.products.length > 1 ? `<div class="member-meta">同梱 ${escapeHtml(unit.products.length)}点</div>` : "";
 
         return `
-          ${shippingSorting.heading(unit, index)}
+          ${shippingSorting.heading(unit, index, 15)}
           <tr data-shipping-batch-index="${index}">
             <td><input type="checkbox" data-shipping-batch-check="${index}" /></td>
             <td>${escapeHtml(member.managementNumber || "-")}</td>
@@ -3677,6 +3678,12 @@
             <td>${shippingBadge(product.shippingRequest)}</td>
             <td>${escapeHtml(unit.displayNames)}${bundleText}</td>
             <td>${escapeHtml(unit.displayNumberings)}</td>
+            <td>${unit.products.map((item) => {
+              const location = item.storageLocation || "—";
+              return unit.products.length === 1
+                ? escapeHtml(location)
+                : `<div>${escapeHtml(item.numbering || "—")}：${escapeHtml(location)}</div>`;
+            }).join("")}</td>
             <td>
               <div class="member-meta">作業日：${escapeHtml(shippingSorting.workDate(unit) || "未仕分け")}</div>
               <button class="mini-btn" type="button" onclick="openShippingInfo('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button>
