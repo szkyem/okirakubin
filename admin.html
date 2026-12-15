@@ -1664,7 +1664,7 @@
 
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
-    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=2";
+    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=3";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -1874,9 +1874,13 @@
       shippingKey,
       render: renderShippingBatch,
       save: (updates) => update(ref(db), updates),
-      tbody: shippingBatchBody
+      tbody: shippingBatchBody,
+      readLocation: async (uid, id) => (await get(ref(db, `products/${uid}/${id}/storageLocation`))).val()
     });
     shippingBatchScheduledDate.addEventListener("change", renderShippingBatch);
+    window.addEventListener("focus", () => {
+      if (currentUser && !appView.classList.contains("hidden")) shippingSorting.refreshLocations();
+    });
     document.getElementById("shippingBatchPrintLabels").addEventListener("click", printSelectedShippingLabels);
 
     function currentPrintLabel(product) {
@@ -3182,10 +3186,10 @@
             <td>${escapeHtml(unit.displayNames)}${bundleText}</td>
             <td>${escapeHtml(unit.displayNumberings)}</td>
             <td>${unit.products.map((item) => {
-              const location = item.storageLocation || "—";
+              const location = `<span data-shipping-location>${escapeHtml(item.storageLocation || "—")}</span>`;
               return unit.products.length === 1
-                ? escapeHtml(location)
-                : `<div>${escapeHtml(item.numbering || "—")}：${escapeHtml(location)}</div>`;
+                ? location
+                : `<div>${escapeHtml(item.numbering || "—")}：${location}</div>`;
             }).join("")}</td>
             <td>
               <div class="member-meta">作業日：${escapeHtml(shippingSorting.workDate(unit) || "未仕分け")}</div>
@@ -3216,6 +3220,7 @@
           </tr>
         `;
       }).join("");
+      shippingSorting.refreshLocations();
     }
 
     function updateShippingBatchPrice(index) {
@@ -4246,6 +4251,7 @@
       pendingMembersSection?.classList.toggle("hidden", safeTabName !== "pendingMembers");
       detailSection.classList.toggle("hidden", safeTabName !== "detail");
       shippingBatchSection.classList.toggle("hidden", safeTabName !== "shippingBatch");
+      if (safeTabName === "shippingBatch") shippingSorting.refreshLocations();
       ebaySection?.classList.toggle("hidden", safeTabName !== "ebay");
       invoicesSection.classList.toggle("hidden", safeTabName !== "invoices");
       companySection.classList.toggle("hidden", safeTabName !== "company");

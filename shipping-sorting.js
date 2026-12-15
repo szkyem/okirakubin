@@ -26,7 +26,7 @@ function bucket(date, today) {
   return offset === -1 ? 4 : offset + 1;
 }
 
-export function createShippingSorting({ shippingKey, render, save, tbody }) {
+export function createShippingSorting({ shippingKey, render, save, tbody, readLocation }) {
   const nav = document.getElementById("shippingSortTabs");
   const input = document.getElementById("shippingSortDate");
   const button = document.getElementById("shippingSortAssign");
@@ -35,6 +35,7 @@ export function createShippingSorting({ shippingKey, render, save, tbody }) {
   let visible = [];
   let completionSelection = null;
   let shownDay = "";
+  let locationRefresh = 0;
   function group(unit) {
     const product = unit.parent;
     if (shippingKey(product.shippingRequest) !== "international") return 0;
@@ -78,6 +79,23 @@ export function createShippingSorting({ shippingKey, render, save, tbody }) {
   }, 30000);
 
   return {
+    async refreshLocations() {
+      if (nav.closest(".hidden")) return;
+      const refresh = ++locationRefresh;
+      const rows = Array.from(tbody.querySelectorAll("[data-shipping-batch-index]"));
+      await Promise.allSettled(rows.flatMap((row) => {
+        const unit = visible[Number(row.dataset.shippingBatchIndex)];
+        if (!unit) return [];
+        const cells = row.querySelectorAll("[data-shipping-location]");
+        return unit.products.map(async (product, index) => {
+          const value = await readLocation(unit.uid, product.id);
+          const cell = cells[index];
+          if (refresh !== locationRefresh || !cell?.isConnected) return;
+          product.storageLocation = value || "";
+          cell.textContent = product.storageLocation || "—";
+        });
+      }));
+    },
     showCompletionSelection(matches) {
       completionSelection = matches;
       message.textContent = "会員詳細で選択した発送を表示しています。";

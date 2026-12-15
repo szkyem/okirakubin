@@ -395,8 +395,9 @@
               return product;
             }, { applyLocally: false });
             if (!result.committed) throw new Error("商品情報が変更されました。再読み込みしてから登録してください。");
-            entry.product.storageLocation = shelf;
-            entry.product.warehouseBoxId = box ? locationId : "";
+            Object.assign(entry.product, result.snapshot.val(), {
+              warehouseBoxId: result.snapshot.child("warehouseBoxId").val() || ""
+            });
             warehouseNumber.value = "";
             warehouseMessage.textContent = `「${shelf}」に登録しました。`;
             renderWarehouse();
