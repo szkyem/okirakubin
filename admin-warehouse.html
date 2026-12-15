@@ -82,7 +82,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-    import { getDatabase, get, ref, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+    import { getDatabase, get, onValue, ref, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
     const firebaseConfig = {
       apiKey: "AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI",
       authDomain: "okirakubin-manager.firebaseapp.com",
@@ -322,6 +322,19 @@
     });
     warehouseNumber.addEventListener("input", renderWarehouse);
 
+    async function updateWarehouseProduct(path, change) {
+      let unsubscribe;
+      try {
+        const snapshot = await new Promise((resolve, reject) => {
+          unsubscribe = onValue(path, resolve, reject);
+        });
+        if (!snapshot.exists()) throw new Error("保存対象の商品が見つかりません。");
+        return await runTransaction(path, change, { applyLocally: false });
+      } finally {
+        unsubscribe?.();
+      }
+    }
+
     function warehouseProductNumber(product) {
       return String(product.numbering || product.orderNumber || product.sku || "").trim();
     }
@@ -372,14 +385,14 @@
           const shelf = isShared ? locationId : box?.name;
           if (!shelf || !confirm(`${label(entry)}\n保管先：${previousLocation} → ${shelf}\nこの内容で登録しますか？`)) return;
           button.disabled = true;
+          warehouseMessage.textContent = "保管先を保存しています…";
           try {
             const actorUid = currentUser?.uid;
             if (!actorUid) throw new Error("管理者としてログインしてください。");
             await verifyWarehouseMember(entry.member.uid, service);
             const path = ref(db, `products/${entry.member.uid}/${entry.product.id}`);
-            await get(path);
             const now = Date.now();
-            const result = await runTransaction(path, (product) => {
+            const result = await updateWarehouseProduct(path, (product) => {
               if (!isWarehouseStoredProduct(product) || (product.serviceType === "ebay" ? "ebay" : "camera") !== service) return;
               if (warehouseProductNumber(product) !== warehouseProductNumber(entry.product)) return;
               const previous = String(product.storageLocation || "");
@@ -393,18 +406,21 @@
               };
               product.updatedAt = now;
               return product;
-            }, { applyLocally: false });
-            if (!result.committed) throw new Error("商品情報が変更されました。再読み込みしてから登録してください。");
-            Object.assign(entry.product, result.snapshot.val(), {
-              warehouseBoxId: result.snapshot.child("warehouseBoxId").val() || ""
             });
+            const saved = result.snapshot.val();
+            const savedBoxId = saved?.warehouseBoxId || "";
+            if (!result.committed || saved?.storageLocation !== shelf || savedBoxId !== (box ? locationId : "")) {
+              throw new Error("保管先を保存できませんでした。再読み込みしてから登録してください。");
+            }
+            Object.assign(entry.product, saved, { warehouseBoxId: savedBoxId });
             warehouseNumber.value = "";
-            warehouseMessage.textContent = `「${shelf}」に登録しました。`;
+            warehouseMessage.textContent = `${warehouseProductNumber(entry.product)} を「${shelf}」に保存しました。`;
             renderWarehouse();
           } catch (error) {
             warehouseMessage.textContent = error.message || "棚を登録できませんでした。";
           } finally {
             button.disabled = false;
+            warehouseMessage.scrollIntoView({ block: "nearest" });
           }
         });
         candidates.append(button);
