@@ -293,7 +293,12 @@
     function openWarehouseFromUrl() {
       const params = new URLSearchParams(location.search);
       const boxId = params.get("box") || "";
-      const owner = boxId ? params.get("member") || "" : "";
+      let owner = boxId ? params.get("member") || "" : "";
+      if (boxId && !owner) {
+        const owners = warehouseMembers.filter((member) => eligibleWarehouseMember(member)
+          && Object.hasOwn(member[warehouseBoxesField()] || {}, boxId));
+        if (owners.length === 1) owner = owners[0].uid;
+      }
       const shared = params.get("shelf") || "";
       fillMemberOptions(boxMemberSelect);
       renderBoxOwner();
@@ -531,7 +536,19 @@
           url.searchParams.set("box", shelf);
         }
         const qr = createQr(0, "M");
-        qr.addData(url.href);
+        const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+        const code = service === "camera" ? "c" : "e";
+        if (shared || (uuid.test(shelf) && warehouseMembers.filter((entry) =>
+          eligibleWarehouseMember(entry) && Object.hasOwn(entry[warehouseBoxesField()] || {}, shelf)).length === 1)) {
+          const token = shared ? shelf.slice(1) : btoa(shelf.replace(/-/g, "").match(/../g)
+            .map((pair) => String.fromCharCode(parseInt(pair, 16))).join(""))
+            .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          const shortUrl = new URL("q.html", location.href);
+          shortUrl.hash = code + token;
+          qr.addData(shortUrl.href);
+        } else {
+          qr.addData(url.href);
+        }
         qr.make();
         const image = new Image();
         image.alt = `${title}のQRコード`;
