@@ -434,6 +434,22 @@
       margin-top: 14px;
     }
 
+    .ocr-tracking-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+
+    .ocr-tracking-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      border: 1px solid #dce4df;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
     .ocr-result h3 {
       margin: 0 0 10px;
       font-size: 16px;
@@ -1223,7 +1239,7 @@
     #shippingSortTabs button:last-child { background: #fff1a3; color: #4c3400; border-color: #c7961a; }
     #shippingSortTabs button:last-child[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #8c6210; }
     .shipping-sort-panel [role="status"]:empty { display: none; }
-    .shipping-sort-group th { background: #eef4f0; }
+    .shipping-sort-group th { background: #eef4f0; color: #000; }
     .shipping-sort-carrier { display: inline-block; border-radius: 5px; padding: 3px 7px; color: #223d31; }
     .shipping-sort-carrier.air { background: #ffedba; }
     .shipping-sort-carrier.dhl { background: #dcecfb; }
@@ -4130,38 +4146,13 @@
           <h3>OCR照合結果：${escapeHtml(matchedCount)} / ${escapeHtml(yupackOcrRecordsCache.length)} 件一致（一致分は追跡番号欄へ自動反映済み）</h3>
           <button class="secondary-btn" type="button" onclick="applyAllYupackOcrMatches()">一致分を反映</button>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>OCR氏名</th>
-                <th>郵便番号</th>
-                <th>追跡番号</th>
-                <th>照合先</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${yupackOcrRecordsCache.map((record, index) => {
-                const unit = shippingBatchUnitsCache[record.matchedIndex];
-                const matchText = unit
-                  ? `${unit.member.managementNumber || "-"} / ${unit.member.name || "-"} / ${unit.displayNames}`
-                  : "未照合";
-                return `
-                  <tr>
-                    <td>${escapeHtml(record.name || "-")}</td>
-                    <td>${escapeHtml(record.postalCode || "-")}</td>
-                    <td>${escapeHtml(record.trackingNumber || "-")}</td>
-                    <td>${escapeHtml(matchText)}</td>
-                    <td>
-                      ${unit ? `<button class="mini-btn" type="button" onclick="applyYupackOcrMatch(${index})">反映</button>` : ""}
-                      <button class="mini-btn" type="button" onclick="copyYupackTrackingNumber(${index})">コピー</button>
-                    </td>
-                  </tr>
-                `;
-              }).join("")}
-            </tbody>
-          </table>
+        <div class="ocr-tracking-list">
+          ${yupackOcrRecordsCache.map((record, index) => `
+            <div class="ocr-tracking-item">
+              <span>${escapeHtml(record.trackingNumber || "-")}</span>
+              <button class="mini-btn" type="button" onclick="copyYupackTrackingNumber(${index})">コピー</button>
+            </div>
+          `).join("")}
         </div>
       `;
     }
