@@ -6064,6 +6064,7 @@
       const initialShippingPrice = product.shippingStatus === "cash_on_delivery"
         ? calculatedPrice
         : hasValue(calculatedPrice) ? calculatedPrice : product.shippingPrice;
+      const initialShippingDate = String(product.shippedDate || product.shippingDate || "").slice(0, 10);
       const destinationPrefecture = product.shippingDestination?.prefecture || "";
 
       editModalTitle.textContent = "発送状態を編集";
@@ -6076,6 +6077,11 @@
               <option value="shipped" ${product.shippingStatus === "shipped" ? "selected" : ""}>発送完了</option>
               <option value="cash_on_delivery" ${product.shippingStatus === "cash_on_delivery" ? "selected" : ""}>着払い発送</option>
             </select>
+          </label>
+
+          <label>
+            発送日
+            <input name="shippedDate" type="date" max="${escapeAttr(todayString())}" value="${escapeAttr(initialShippingDate)}" />
           </label>
 
           <label>
@@ -6106,6 +6112,15 @@
 
       const sizeSelect = editForm.querySelector('[name="shippingSize"]');
       const statusSelect = editForm.querySelector('[name="shippingStatus"]');
+      const dateInput = editForm.querySelector('[name="shippedDate"]');
+      const updateDateField = () => {
+        const shipped = isShippedStatus(statusSelect.value);
+        dateInput.disabled = !shipped;
+        dateInput.required = shipped;
+        if (shipped && !dateInput.value && !isShippedStatus(product.shippingStatus)) dateInput.value = todayString();
+      };
+      statusSelect.addEventListener("change", updateDateField);
+      updateDateField();
       const priceInput = editForm.querySelector('[name="shippingPrice"]');
       const trackingInput = editForm.querySelector('[name="trackingNumber"]');
       if (sizeSelect && statusSelect && priceInput) {
@@ -6740,7 +6755,10 @@
           const product = findProduct(activeEdit.uid, activeEdit.productId);
           const member = findMember(activeEdit.uid);
           const shouldNotifyShipped = product && !isShippedStatus(product.shippingStatus) && isShippedStatus(status);
-          const shippedDate = isShippedStatus(status) ? todayString() : "";
+          const shippedDate = isShippedStatus(status) ? getFormValue(formData, "shippedDate") : "";
+          if (isShippedStatus(status) && (!/^\d{4}-\d{2}-\d{2}$/.test(shippedDate) || shippedDate > todayString())) {
+            throw new Error("発送日には今日以前の日付を入力してください。");
+          }
 
           if (status === "shipped" && shippingSize !== "海外発送" && !trackingNumber) {
             throw new Error("国内発送を発送完了にする場合は追跡番号を入力してください。");
