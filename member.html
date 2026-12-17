@@ -687,6 +687,7 @@ textarea{min-height:62px;resize:vertical}
 </div>
 
 <script type="module">
+import { isShippingClosedDay, nextShippingBusinessDay } from "./shipping-holidays.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth,
@@ -863,6 +864,11 @@ const returnPickupDateTime = document.getElementById("returnPickupDateTime");
 const returnPickupMemo = document.getElementById("returnPickupMemo");
 const internationalMethodSelect = document.getElementById("internationalMethodSelect");
 const internationalPickupDate = document.getElementById("internationalPickupDate");
+internationalPickupDate.addEventListener("change", () => {
+  if (!internationalPickupDate.value || !isShippingClosedDay(internationalPickupDate.value)) return;
+  internationalPickupDate.value = "";
+  showShippingError("土日・祝日は集荷・発送予定日に指定できません。平日を選択してください。");
+});
 const batteryLabelCheck = document.getElementById("batteryLabelCheck");
 const registeredStoredFilterBtn = document.getElementById("registeredStoredFilterBtn");
 const storedFilterBtn = document.getElementById("storedFilterBtn");
@@ -1783,6 +1789,11 @@ shippingForm.addEventListener("submit", async (event) => {
   if (pickupScheduledDate) {
     const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
     internationalPickupDate.min = cutoff.earliest;
+    if (isShippingClosedDay(pickupScheduledDate)) {
+      showShippingError("土日・祝日は集荷・発送予定日に指定できません。平日を選択してください。");
+      internationalPickupDate.focus();
+      return;
+    }
     if (pickupScheduledDate < cutoff.earliest) {
       showShippingError(`海外発送は前日の ${cutoff.time}（日本時間）で受付終了です。${cutoff.earliest} 以降を選択してください。`);
       internationalPickupDate.focus();
@@ -3211,7 +3222,7 @@ function updateShippingFormVisibility() {
     internationalPickupDate.required = isInternationalRequest;
     const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
     internationalPickupDate.min = isInternationalRequest ? cutoff.earliest : "";
-    document.getElementById("internationalCutoffHelp").textContent = `（翌日の集荷をご希望の場合は、前日の ${cutoff.time} より前に発送依頼を作成してください。日本時間）`;
+    document.getElementById("internationalCutoffHelp").textContent = `土日・祝日を除く平日を選択してください。翌日をご希望の場合は前日の ${cutoff.time}（日本時間）より前に依頼してください。`;
   }
   const yuPacketPreferenceSection = document.getElementById("yuPacketPreferenceSection");
   if (yuPacketPreferenceSection) yuPacketPreferenceSection.style.display = isDomesticRequest ? "" : "none";
@@ -4998,7 +5009,7 @@ function internationalShippingWindow(configuredTime, now = Date.now()) {
   const japanNow = new Date(now + 9 * 60 * 60 * 1000).toISOString();
   const days = japanNow.slice(11, 16) >= time ? 2 : 1;
   const earliest = new Date(now + (9 + days * 24) * 60 * 60 * 1000).toISOString().slice(0, 10);
-  return { time, earliest };
+  return { time, earliest: nextShippingBusinessDay(earliest) };
 }
 
 function earliestDeliveryDate(now = Date.now()) {
