@@ -135,6 +135,7 @@ textarea{min-height:62px;resize:vertical}
 .required{display:inline-block;background:#ef4444;color:#fff;border-radius:4px;padding:2px 6px;font-size:11px;margin-left:8px}
 .announcement-list{display:grid;gap:12px}
 .announcement-card{border:1px solid #e5e7eb;border-radius:10px;background:#f8fafc;padding:14px}
+.announcement-card.latest{background:#fff5c9;border-color:#e7c96b;color:#302b1a}
 .announcement-date{color:#6b7280;font-size:12px;font-weight:800;margin-bottom:6px}
 .announcement-message{font-weight:700;line-height:1.7;white-space:pre-wrap}
 .inline-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -363,6 +364,10 @@ body{background:linear-gradient(135deg,#6f927c 0%,#3f6652 100%)}
     </div>
     <div class="status-highlight-note">黄色ハイライト ＝ 会員様の対応待ち</div>
 
+    <div id="latestAnnouncementsSection" hidden>
+      <h2 style="margin-bottom:16px;">最新のお知らせ</h2>
+      <div id="latestAnnouncements" style="margin-bottom:20px;"></div>
+    </div>
     <h2 style="margin-bottom:16px;">直近1ヶ月のお知らせ</h2>
     <div id="recentAnnouncements"></div>
   </section>
@@ -2397,8 +2402,12 @@ async function loadData() {
     document.getElementById("unshippedCount").textContent = groupedShippingItems(productsCache.filter((product) => hasValue(product.shippingRequest) && !isShippedStatus(product.shippingStatus))).length;
     document.getElementById("shippedCount").textContent = groupedShippingItems(productsCache.filter((product) => isShippedStatus(product.shippingStatus))).length;
     document.getElementById("basicInfoBox").innerHTML = basicInfoHtml();
-    document.getElementById("recentAnnouncements").innerHTML = recentAnnouncementsHtml();
-    document.getElementById("pastAnnouncements").innerHTML = pastAnnouncementsHtml();
+    const announcementNow = Date.now();
+    const latestAnnouncements = latestAnnouncementsHtml(announcementNow);
+    document.getElementById("latestAnnouncements").innerHTML = latestAnnouncements;
+    document.getElementById("latestAnnouncementsSection").hidden = !latestAnnouncements;
+    document.getElementById("recentAnnouncements").innerHTML = recentAnnouncementsHtml(announcementNow);
+    document.getElementById("pastAnnouncements").innerHTML = pastAnnouncementsHtml(announcementNow);
 
     renderStoredList();
     renderShippingList();
@@ -3564,20 +3573,11 @@ function basicInfoHtml() {
   `;
 }
 
-function recentAnnouncementsHtml() {
-  const oneMonthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const recent = announcementsCache
-    .filter((item) => Number(item.createdAt || 0) >= oneMonthAgo)
-    .slice(0, 10);
-
-  if (!recent.length) {
-    return emptyHtml("直近30日のお知らせはありません。過去のお知らせは基本情報をご確認ください。");
-  }
-
+function announcementCardsHtml(items, latest = false) {
   return `
     <div class="announcement-list">
-      ${recent.map((item) => `
-        <div class="announcement-card">
+      ${items.map((item) => `
+        <div class="announcement-card${latest ? " latest" : ""}">
           <div class="announcement-date">${escapeHtml(formatDate(item.createdAt))}</div>
           <div class="announcement-message">${escapeHtml(item.message || "-")}</div>
         </div>
@@ -3586,24 +3586,27 @@ function recentAnnouncementsHtml() {
   `;
 }
 
-function pastAnnouncementsHtml() {
-  const oneMonthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+function latestAnnouncementsHtml(now = Date.now()) {
+  const oneWeekAgo = now - 7 * 24 * 60 * 60 * 1000;
+  const latest = announcementsCache.filter((item) => Number(item.createdAt || 0) > oneWeekAgo);
+  return latest.length ? announcementCardsHtml(latest, true) : "";
+}
+
+function recentAnnouncementsHtml(now = Date.now()) {
+  const oneWeekAgo = now - 7 * 24 * 60 * 60 * 1000;
+  const oneMonthAgo = now - 30 * 24 * 60 * 60 * 1000;
+  const recent = announcementsCache.filter((item) => {
+    const createdAt = Number(item.createdAt || 0);
+    return createdAt >= oneMonthAgo && createdAt <= oneWeekAgo;
+  });
+  return recent.length ? announcementCardsHtml(recent)
+    : emptyHtml("投稿から1週間を経過した直近1ヶ月のお知らせはありません。");
+}
+
+function pastAnnouncementsHtml(now = Date.now()) {
+  const oneMonthAgo = now - 30 * 24 * 60 * 60 * 1000;
   const past = announcementsCache.filter((item) => Number(item.createdAt || 0) < oneMonthAgo);
-
-  if (!past.length) {
-    return emptyHtml("過去のお知らせはまだありません");
-  }
-
-  return `
-    <div class="announcement-list">
-      ${past.map((item) => `
-        <div class="announcement-card">
-          <div class="announcement-date">${escapeHtml(formatDate(item.createdAt))}</div>
-          <div class="announcement-message">${escapeHtml(item.message || "-")}</div>
-        </div>
-      `).join("")}
-    </div>
-  `;
+  return past.length ? announcementCardsHtml(past) : emptyHtml("過去のお知らせはまだありません");
 }
 
 function optionLabelsFromValues(optionVideo, optionThanksCard, optionOkirakuInsert) {
