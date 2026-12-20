@@ -2038,7 +2038,19 @@ shippingForm.addEventListener("submit", async (event) => {
   try {
     const now = Date.now();
     const selectedIds = [...selectedProductIds];
-    const selectedProducts = productsCache.filter((product) => selectedProductIds.has(product.id));
+    const eligibleIds = new Set(selectedShippingProducts(requestType).map((product) => product.id));
+    let selectedProducts = productsCache.filter((product) => selectedProductIds.has(product.id) && eligibleIds.has(product.id));
+    if (storedView === "registered" && isReturnRequest) {
+      const uid = dataUid();
+      const latest = await Promise.all(selectedIds.map(async (id) => {
+        const snapshot = await get(ref(database, `products/${uid}/${id}`));
+        return snapshot.exists() ? { ...snapshot.val(), id } : null;
+      }));
+      if (uid !== dataUid() || latest.some((product) => !canRequestRegisteredReturn(product))) {
+        throw new Error("商品の状態が変わりました。画面を再読み込みして返品対象を確認してください。");
+      }
+      selectedProducts = latest;
+    }
     if (selectedProducts.length !== selectedIds.length) {
       throw new Error("選択した商品の最新情報を確認できません。画面を再読み込みして、もう一度選択してください。");
     }
@@ -2391,7 +2403,8 @@ async function loadData() {
     const storedProducts = getStoredProducts();
     const shippingReadyProducts = getShippingReadyProducts();
     const selectableIds = new Set(shippingReadyProducts.map((product) => product.id));
-    selectedProductIds = new Set([...selectedProductIds].filter((id) => selectableIds.has(id)));
+    const shippingSelectableIds = new Set([...shippingReadyProducts, ...registeredProducts].map((product) => product.id));
+    selectedProductIds = new Set([...selectedProductIds].filter((id) => shippingSelectableIds.has(id)));
     selectedGssExportIds = new Set([...selectedGssExportIds].filter((id) => selectableIds.has(id)));
 
     document.getElementById("productCount").textContent = registeredProducts.length;
@@ -2705,7 +2718,21 @@ function getShippingReadyProducts() {
   return productsCache.filter((product) => !hasValue(product.shippingRequest) && product.productStage === "shipping_ready");
 }
 
+function selectedShippingProducts(type) {
+  if (storedView === "registered" && type === "返品依頼") return getRegisteredProducts();
+  if (storedView === "shipping_ready") return getShippingReadyProducts();
+  return [];
+}
+
+function canRequestRegisteredReturn(product) {
+  return Boolean(product) && product.serviceType === "ebay"
+    && !hasValue(product.shippingRequest) && !hasValue(product.shootingDate)
+    && !isShippedStatus(product.shippingStatus) && !["adjusting", "repacking", "stored", "shipping_ready", "shipping_requested", "shipped"].includes(product.productStage);
+}
+
 function renderStoredList() {
+  const selectableIds = new Set(selectedShippingProducts("返品依頼").map((product) => product.id));
+  selectedProductIds = new Set([...selectedProductIds].filter((id) => selectableIds.has(id)));
   registeredStoredFilterBtn.classList.toggle("active", storedView === "registered");
   adjustingStoredFilterBtn.classList.toggle("active", storedView === "adjusting");
   repackingStoredFilterBtn.classList.toggle("active", storedView === "repacking");
@@ -2728,7 +2755,7 @@ function renderStoredList() {
   const emptyMessages = { registered: "商品確認中の商品はありません", adjusting: "梱包依頼の商品はありません", repacking: "再梱包作業中の商品はありません", stored: "保管中の商品はありません", shipping_ready: "発送依頼の商品はありません" };
 
   document.getElementById("storedList").innerHTML =
-    products.length ? productTable(products, { mode: storedView }) + (storedView === "shipping_ready" ? bulkActionBar() : "") : emptyHtml(searchKeyword ? "検索条件に一致する商品はありません" : emptyMessages[storedView]);
+    products.length ? productTable(products, { mode: storedView }) + (storedView === "shipping_ready" ? bulkActionBar() : storedView === "registered" ? registeredReturnActionBar() : "") : emptyHtml(searchKeyword ? "検索条件に一致する商品はありません" : emptyMessages[storedView]);
 }
 
 function renderShippingList() {
@@ -3260,7 +3287,7 @@ function productTable(products, options = {}) {
       <table class="products-table">
         <thead>
           <tr>
-            ${isShippingReady || isShipping ? "<th>発送</th>" : ""}
+            ${isRegistered ? "<th>返品選択</th>" : isShippingReady || isShipping ? "<th>発送</th>" : ""}
             <th>商品名</th>
             <th>ナンバリング</th>
             ${isShipping ? "<th>発送情報</th>" : ""}
@@ -3289,8 +3316,8 @@ function productRow(product, mode = "registered") {
 
   return `
     <tr class="${bundleRowClass(product)}">
-      ${isShippingReady ? `
-        <td class="shipping-cell mobile-full" data-label="発送選択">
+      ${isShippingReady || isRegistered ? `
+        <td class="shipping-cell mobile-full" data-label="${isRegistered ? "返品選択" : "発送選択"}">
           <input class="shipping-check" type="checkbox" ${selectedProductIds.has(product.id) ? "checked" : ""} onchange="toggleProductSelection('${escapeAttr(product.id)}', this.checked)">
         </td>
       ` : ""}
@@ -3379,6 +3406,14 @@ function gssExportActionBar() {
     <div class="gss-export-action-bar ${count ? "show" : ""}">
       <span>GSS出力選択：${count}件</span>
       <button type="button" class="gss-export-run" ${isGssExporting ? "disabled" : ""} onclick="exportSelectedInspectionsToGss()">${isGssExporting ? "出力依頼中" : "選択中をGSS出力する"}</button>
+    </div>
+  `;
+}
+
+function registeredReturnActionBar() {
+  return `
+    <div class="bulk-action-bar ${selectedProductIds.size ? "show" : ""}">
+      <button type="button" class="bulk-btn return" onclick="openShippingModal('返品依頼')">選択中を返品依頼する</button>
     </div>
   `;
 }
@@ -4068,6 +4103,11 @@ window.toggleGssExportSelection = function(productId, checked) {
 
 window.openShippingModal = function(type) {
   if (!ensureWritableAction("発送依頼")) return;
+  const eligibleIds = new Set(selectedShippingProducts(type).map((product) => product.id));
+  if ([...selectedProductIds].some((id) => !eligibleIds.has(id))) {
+    showError("選択した商品からはこの発送依頼を作成できません。");
+    return;
+  }
   if (!selectedProductIds.size) {
     showError("発送する商品を選択してください。");
     return;
