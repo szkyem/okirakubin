@@ -130,6 +130,8 @@ textarea{min-height:62px;resize:vertical}
 .required{display:inline-block;background:#ef4444;color:#fff;border-radius:4px;padding:2px 6px;font-size:11px;margin-left:8px}
 .announcement-list{display:grid;gap:12px}
 .announcement-card{border:1px solid #e5e7eb;border-radius:10px;background:#f8fafc;padding:14px}
+.drive-label-notice{margin:10px 0;padding:10px 12px;border:1px solid #e6c95f;border-radius:6px;background:#fff5c9;color:#4b3500;font-weight:700;line-height:1.5}
+.drive-label-notice.ready{background:#e6f6e9;border-color:#8fcba0;color:#175c2e}
 .announcement-card.latest{background:#fff5c9;border-color:#e7c96b;color:#302b1a}
 .announcement-date{color:#6b7280;font-size:12px;font-weight:800;margin-bottom:6px}
 .announcement-message{font-weight:700;line-height:1.7;white-space:pre-wrap}
@@ -657,7 +659,6 @@ textarea{min-height:62px;resize:vertical}
             <input id="prepaidLabelFile" type="file" accept="image/*,.pdf">
             <div id="driveLabelUploadSection" style="display:none;">
               <button type="button" class="secondary" id="driveLabelUploadBtn">PDFをDriveへアップロード</button>
-              <p id="driveLabelUploadStatus" class="member-meta" role="status"></p>
             </div>
           </div>
           <div class="form-group full" id="batteryLabelCheckGroup" style="display:none;">
@@ -690,6 +691,7 @@ textarea{min-height:62px;resize:vertical}
       </div>
 
       <div class="error" id="shippingFormError" role="alert"></div>
+      <p id="driveLabelUploadStatus" class="drive-label-notice" role="status" hidden></p>
       <button id="shippingSubmitBtn" type="submit" style="width:100%;">発送依頼を作成する</button>
     </form>
   </div>
@@ -1776,11 +1778,13 @@ function refreshDriveLabelUpload() {
   const submit = document.getElementById("shippingSubmitBtn");
   if (!sameDriveLabelSelection(preparedDriveLabel?.selection, selection)) preparedDriveLabel = null;
   section.style.display = selection ? "" : "none";
+  status.hidden = !selection;
   upload.disabled = !selection?.file || !selection.date || isDriveLabelUploading || isShippingRequestSubmitting || Boolean(preparedDriveLabel) || isMemberWriteLocked();
   submit.disabled = isShippingRequestSubmitting || isDriveLabelUploading || isMemberWriteLocked() || Boolean(selection && !preparedDriveLabel);
+  status.classList.toggle("ready", Boolean(preparedDriveLabel) && !isDriveLabelUploading);
   if (!isDriveLabelUploading) status.textContent = preparedDriveLabel
     ? "Driveへのアップロードが完了しました。発送依頼を作成できます。"
-    : "PDFと集荷・発送予定日を選択してアップロードしてください。";
+    : "PDFのアップロードが必要です。海外発送ラベルをGoogle Driveへアップロードしてください。完了後、発送依頼を作成できます。";
 }
 
 document.getElementById("driveLabelUploadBtn").addEventListener("click", async () => {

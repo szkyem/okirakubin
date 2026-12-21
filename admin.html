@@ -1155,6 +1155,27 @@
     #shippingSortTabs button { font-size: 1.125rem; font-weight: 700; padding: 9px 12px; }
     #shippingSortTabs button:last-child { background: #fff1a3; color: #4c3400; border-color: #c7961a; }
     #shippingSortTabs button:last-child[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #8c6210; }
+    .shipping-workspace { display: grid; gap: 12px; min-width: 0; }
+    .shipping-workspace-main { min-width: 0; }
+    .shipping-workspace .ocr-panel { min-width: 0; margin: 0; }
+    @media (min-width: 900px) and (max-width: 1699px) {
+      .shipping-workspace .ocr-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+      .shipping-workspace .ocr-actions, .shipping-workspace .ocr-panel > .form-note, .shipping-workspace .ocr-result { grid-column: 1 / -1; }
+      .shipping-workspace .ocr-paste-zone, .shipping-workspace .ocr-textarea { margin-top: 0; min-height: 60px; }
+    }
+    @media (min-width: 1700px) {
+      .page:has(#shippingBatchSection:not(.hidden)) { width: calc(100% - 24px); max-width: 2800px; }
+      .shipping-workspace { grid-template-columns: minmax(0, 1fr) minmax(310px, 370px); align-items: start; }
+      .shipping-workspace-main { grid-column: 1; grid-row: 1; }
+      .shipping-workspace .ocr-panel { grid-column: 2; grid-row: 1; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+      .shipping-workspace .ocr-paste-zone { min-height: 68px; }
+      .shipping-workspace .ocr-textarea { min-height: 68px; }
+    }
+    .shipping-action-groups { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+    .shipping-action-group { padding: 8px; border: 1px solid #dce5df; background: #f8faf9; border-radius: 6px; }
+    .shipping-action-group strong { font-size: 13px; color: #334b40; }
+    .shipping-print-status { margin: 0; padding: 8px 12px; background: #eef4f0; color: #243d31; border-radius: 6px; white-space: pre-wrap; }
+    .shipping-print-status.failed { background: #fff0d2; color: #6e3900; }
     .shipping-sort-panel [role="status"]:empty { display: none; }
     .shipping-sort-group th { background: #eef4f0; color: #000; }
     .shipping-sort-carrier { display: inline-block; border-radius: 5px; padding: 3px 7px; color: #223d31; }
@@ -1319,7 +1340,8 @@
         </div>
       </div>
       <p class="form-note">今日発送する商品を選択し、送り状作成後に追跡番号を同じ画面で入力してください。同梱商品は1つの発送単位としてまとめて処理されます。</p>
-      <div class="ocr-panel">
+      <div class="shipping-workspace">
+      <aside class="ocr-panel" aria-label="ゆうパックOCR">
         <div class="ocr-actions">
           <label class="ocr-file">
             スクショ画像を選択
@@ -1333,17 +1355,29 @@
         <div id="yupackOcrPasteZone" class="ocr-paste-zone" tabindex="0">ここをクリックして Ctrl + V でスクショ画像を貼り付け</div>
         <textarea id="yupackOcrTextInput" class="ocr-textarea" placeholder="OCR結果テキストを貼り付けても照合できます"></textarea>
         <div id="yupackOcrResult" class="ocr-result hidden"></div>
-      </div>
+      </aside>
+      <div class="shipping-workspace-main">
       <div class="shipping-sort-panel">
         <nav id="shippingSortTabs" class="shipping-sort-bar" aria-label="発送の仕分け"></nav>
-        <div class="shipping-sort-bar">
-          <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択</button>
-          <label>作業日 <input id="shippingSortDate" type="date"></label>
-          <button id="shippingSortAssign" class="primary-btn" type="button">選択分を仕分ける</button>
-          <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
-          <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択分を発送済みにする</button>
-          <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分を印刷</button>
+        <div class="shipping-action-groups">
+          <div class="shipping-sort-bar shipping-action-group">
+            <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択 / 全解除</button>
+          </div>
+          <div class="shipping-sort-bar shipping-action-group">
+            <strong>仕分け</strong>
+            <label>作業日 <input id="shippingSortDate" type="date"></label>
+            <button id="shippingSortAssign" class="primary-btn" type="button">選択分を仕分ける</button>
+          </div>
+          <div class="shipping-sort-bar shipping-action-group">
+            <strong>印刷</strong>
+            <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分の一覧を印刷</button>
+            <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
+          </div>
+          <div class="shipping-sort-bar shipping-action-group">
+            <button class="primary-btn" type="button" onclick="saveShippingBatch()">選択分を発送済みにする</button>
+          </div>
         </div>
+        <p id="shippingPrintStatus" class="shipping-print-status" role="status"></p>
         <div id="shippingSortMessage" role="status"></div>
       </div>
       <div class="table-wrap">
@@ -1369,6 +1403,8 @@
           </thead>
           <tbody id="shippingBatchBody"></tbody>
         </table>
+      </div>
+      </div>
       </div>
     </section>
 
@@ -1885,7 +1921,9 @@
     const ebayAdminListBody = document.getElementById("ebayAdminListBody");
     const shippingBatchBody = document.getElementById("shippingBatchBody");
     document.getElementById("shippingBatchSelectAll").addEventListener("click", () => {
-      shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:enabled").forEach((box) => { box.checked = true; });
+      const boxes = [...shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:enabled")];
+      const select = !boxes.every((box) => box.checked);
+      boxes.forEach((box) => { box.checked = select; });
     });
     document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
     const shippingBatchScheduledDate = document.getElementById("shippingBatchScheduledDate");
@@ -1909,41 +1947,64 @@
         && /^[A-Za-z0-9_-]+$/.test(label.fileId || "") ? label : null;
     }
 
+    function reportLabelPrint(message, failed = false) {
+      const status = document.getElementById("shippingPrintStatus");
+      status.textContent = message;
+      status.classList.toggle("failed", failed);
+    }
+
     async function printSelectedShippingLabels(event) {
       const selected = shippingBatchUnitsCache.filter((unit, index) =>
         shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked
       );
       if (!selected.length || !currentUser) {
-        showError(appError, "印刷する発送を選択してください。");
+        reportLabelPrint("印刷する発送を選択してください。", true);
         return;
       }
-      if (selected.some((unit) => !currentPrintLabel(unit.parent))) {
-        showError(appError, "印刷用PDFがない発送が選択されています。ラベル準備済みの行を選択してください。");
+      const printable = selected.filter((unit) => currentPrintLabel(unit.parent));
+      const unavailable = selected.filter((unit) =>
+        shippingKey(unit.parent.shippingRequest) === "international" && !currentPrintLabel(unit.parent));
+      const otherCount = selected.length - printable.length - unavailable.length;
+      const skipped = [
+        otherCount ? `国内発送等の ${otherCount}件はラベル印刷の対象外です。` : "",
+        unavailable.length ? `印刷用PDFがない海外発送：${unavailable.map((unit) => unit.displayNumberings).join("、")}` : ""
+      ].filter(Boolean).join("\n");
+      if (!printable.length) {
+        reportLabelPrint(`印刷できるPDFがありません。${skipped ? "\n" + skipped : ""}`, true);
         return;
       }
       const page = window.open("", "_blank");
       if (!page) {
-        showError(appError, "印刷画面を開けませんでした。ポップアップを許可してください。");
+        reportLabelPrint("印刷画面を開けませんでした。ポップアップを許可してください。", true);
         return;
       }
       page.document.body.textContent = "印刷用PDFをまとめています…";
       const button = event.currentTarget;
       button.disabled = true;
+      reportLabelPrint(`${printable.length}件のラベルを読み込んでいます…${skipped ? "\n" + skipped : ""}`);
       try {
         const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=drive-label-2");
         const user = currentUser;
         const idToken = await user.getIdToken();
         async function* readLabels() {
           const seen = new Set();
-          for (const unit of selected) {
+          for (const unit of printable) {
             const label = currentPrintLabel(unit.parent);
             const key = JSON.stringify([unit.member.uid, label.requestId]);
             if (seen.has(key)) continue;
             seen.add(key);
-            const result = await callGasJson("readPrintLabel", {
-              actorUid: user.uid, idToken, memberUid: unit.member.uid, productId: unit.parent.id,
-              shipmentRequestId: label.requestId, expectedFileId: label.fileId
-            }, { maxAttempts: 1, signal: AbortSignal.timeout(30000) });
+            let result;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                result = await callGasJson("readPrintLabel", {
+                  actorUid: user.uid, idToken, memberUid: unit.member.uid, productId: unit.parent.id,
+                  shipmentRequestId: label.requestId, expectedFileId: label.fileId
+                }, { maxAttempts: 1, signal: AbortSignal.timeout(30000) });
+                if (result?.ok && result.fileBase64) break;
+              } catch (error) {
+                result = { error: error.message };
+              }
+            }
             if (!result?.ok || !result.fileBase64) throw new Error(`${unit.displayNumberings}：${result?.error || "PDFを読み込めませんでした。"}`);
             yield result.fileBase64;
           }
@@ -1951,9 +2012,10 @@
         const pdf = await mergeShippingLabelPdfs(readLabels());
         const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
         page.location.replace(url);
+        reportLabelPrint(`印刷用PDFを開きました。${skipped ? "\n" + skipped : ""}`, Boolean(unavailable.length));
       } catch (error) {
         page.close();
-        showError(appError, error.message || "印刷用PDFを作成できませんでした。");
+        reportLabelPrint(`印刷用PDFを作成できませんでした。${error.message || ""}${skipped ? "\n" + skipped : ""}`, true);
       } finally {
         button.disabled = false;
       }
