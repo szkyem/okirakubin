@@ -10,16 +10,17 @@ export async function buildPrintLabel(file, numberings) {
   const context = canvas.getContext("2d");
   const font = "bold 40px sans-serif";
   context.font = font;
-  const numberWidth = context.measureText(numbers).width;
-  context.font = "24px sans-serif";
-  canvas.width = Math.min(540, Math.ceil(Math.max(numberWidth, context.measureText(file.name).width)) + 8);
-  canvas.height = 93;
-  context.font = font;
+  const numberWidth = Math.min(260, Math.ceil(context.measureText(numbers).width));
+  const fileFont = "24px sans-serif";
+  const fileX = 4 + numberWidth + 20;
+  context.font = fileFont;
+  canvas.width = Math.min(540, fileX + Math.ceil(context.measureText(file.name).width) + 4);
+  canvas.height = 52;
   context.fillStyle = "#111";
-  context.textBaseline = "middle";
-  context.fillText(numbers, 4, 26, canvas.width - 8);
-  context.font = "24px sans-serif";
-  context.fillText(file.name, 4, 67, canvas.width - 8);
+  context.font = font;
+  context.fillText(numbers, 4, 40, numberWidth);
+  context.font = fileFont;
+  context.fillText(file.name, fileX, 40, canvas.width - fileX - 4);
   const image = await pdf.embedPng(canvas.toDataURL("image/png"));
   const scale = Math.min(0.25, 135 / image.width);
   const imageHeight = image.height * scale;
@@ -34,4 +35,53 @@ export async function buildPrintLabel(file, numberings) {
   page.drawImage(image, { x: left, y: bottom, width: image.width * scale, height: imageHeight, rotate: degrees(angle) });
   const prefix = numbers.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 70);
   return new File([await pdf.save()], `${prefix}__${file.name}`, { type: "application/pdf" });
+}
+
+
+export async function overseasLabelRequestId(file, uid, productIds, numberings, scheduledDate) {
+  const asHex = (bytes) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const fileDigest = asHex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+  const identity = JSON.stringify([uid, productIds.slice().sort(), numberings, scheduledDate, file.name, fileDigest]);
+  const digest = asHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity)));
+  return "drive_overseas_label_" + digest;
+}
+
+export async function saveDriveLabel({ file, numberings, requestId, memberFolder, build, save, encode }) {
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const storageKey = "okirakubin-label-upload-" + requestId;
+  let registeredDate = today;
+  try {
+    const previous = localStorage.getItem(storageKey);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(previous || "")) registeredDate = previous;
+    else localStorage.setItem(storageKey, today);
+  } catch {
+    // The date is still sent when browser storage is unavailable.
+  }
+  const printFile = await build(file, numberings);
+  const saved = await save({
+    fileName: printFile.name,
+    fileBase64: await encode(printFile),
+    memberFolder,
+    scheduledDate: registeredDate,
+    registeredDate,
+    shipmentRequestId: requestId,
+    requestId: `print_${requestId}`
+  });
+  const expectedUrl = /^https:\/\/drive\.google\.com\//;
+  if (!saved?.ok || !/^[A-Za-z0-9_-]+$/.test(saved.fileId || "") || !expectedUrl.test(saved.fileUrl || "")) {
+    throw new Error(saved?.error || "印刷用PDFをDriveに保存できませんでした。");
+  }
+  return { fileId: saved.fileId, fileUrl: saved.fileUrl, requestId, delivery: "drive", registeredDate: saved.registeredDate || registeredDate };
+}
+
+
+export async function mergeShippingLabelPdfs(files) {
+  const { PDFDocument } = await import("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm");
+  const merged = await PDFDocument.create();
+  for await (const file of files) {
+    const source = await PDFDocument.load(file);
+    const pages = await merged.copyPages(source, source.getPageIndices());
+    pages.forEach((page) => merged.addPage(page));
+  }
+  return merged.save();
 }

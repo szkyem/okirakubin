@@ -533,9 +533,11 @@ function handleDiscordNotifyDriveFile_(body) {
 
 function savePrintLabel_(body) {
   const originalName = String(body.fileName || "");
-  const name = sanitizeName_(originalName.replace(/\.pdf$/i, "")).slice(0, 175) + ".pdf";
+  const safeName = sanitizeName_(originalName.replace(/\.pdf$/i, ""));
   const member = sanitizeName_(String(body.memberFolder || ""));
   const requestId = normalizeRequestId_(body.requestId || "");
+  const durable = /^print_drive_overseas_label_[a-f0-9]{64}$/.test(requestId);
+  const name = durable ? safeName.slice(0, 90) + "__" + requestId + ".pdf" : safeName.slice(0, 175) + ".pdf";
   const bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
   if (!/\.pdf$/i.test(originalName) || !member || !requestId || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
     return json_({ ok: false, error: "印刷用PDFの保存情報が不足しています。" });
@@ -544,17 +546,25 @@ function savePrintLabel_(body) {
   lock.waitLock(15000);
   try {
     const root = DriveApp.getFolderById(OKIRAKUBIN_PRINT_LABEL_FOLDER_ID);
-    const scheduled = String(body.scheduledDate || "");
+    const scheduled = String(body.registeredDate || body.scheduledDate || "");
     const date = /^\d{4}-\d{2}-\d{2}$/.test(scheduled) ? scheduled : Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
     const folder = getOrCreatePrintLabelFolder_(getOrCreatePrintLabelFolder_(root, date), member);
     const files = folder.getFilesByName(name);
     while (files.hasNext()) {
       const existing = files.next();
-      if (existing.getDescription() === requestId) return json_({ ok: true, fileId: existing.getId(), fileUrl: existing.getUrl() });
+      const description = existing.getDescription();
+      if (!existing.isTrashed() && existing.getMimeType() === "application/pdf" && existing.getSize() > 0
+        && (description === requestId || (durable && !description))) {
+        if (!description) existing.setDescription(requestId);
+        return json_({ ok: true, fileId: existing.getId(), fileUrl: existing.getUrl(), registeredDate: date });
+      }
     }
     const file = folder.createFile(Utilities.newBlob(bytes, "application/pdf", name));
     file.setDescription(requestId);
-    return json_({ ok: true, fileId: file.getId(), fileUrl: file.getUrl() });
+    if (file.isTrashed() || file.getSize() !== bytes.length || file.getDescription() !== requestId) {
+      throw new Error("Driveに保存したPDFを確認できませんでした。");
+    }
+    return json_({ ok: true, fileId: file.getId(), fileUrl: file.getUrl(), registeredDate: date });
   } finally {
     lock.releaseLock();
   }
@@ -1497,6 +1507,73 @@ function buildOkirakubinDiscordDailyMessage_(member, date, items, mode) {
 function firebaseGet_(path) {
   const response = firebaseFetch_(path, "get");
   return response && response.ok ? response.value : null;
+}
+
+function installOkirakubinOverseasLabelDigest() {
+  const handler = "sendOkirakubinOverseasLabelDigest";
+  if (!getScriptProperty_("OKIRAKUBIN_OVERSEAS_LABEL_WEBHOOK_URL", "")) {
+    throw new Error("OKIRAKUBIN_OVERSEAS_LABEL_WEBHOOK_URL を設定してください。");
+  }
+  if (!ScriptApp.getProjectTriggers().some(function(trigger) { return trigger.getHandlerFunction() === handler; })) {
+    ScriptApp.newTrigger(handler).timeBased().everyMinutes(5).create();
+  }
+}
+
+function sendOkirakubinOverseasLabelDigest() {
+  const timezone = "Asia/Tokyo";
+  const now = new Date();
+  if (Utilities.formatDate(now, timezone, "HH") !== "17") return;
+  const webhook = getScriptProperty_("OKIRAKUBIN_OVERSEAS_LABEL_WEBHOOK_URL", "");
+  if (!webhook) return;
+  const day = Utilities.formatDate(now, timezone, "yyyy-MM-dd");
+  const stateKey = "OKIRAKUBIN_OVERSEAS_LABEL_DIGEST_DATE";
+  const properties = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const previousDay = properties.getProperty(stateKey);
+    if (previousDay === day) return;
+    const until = Date.parse(day + "T17:00:00+09:00");
+    const previousCutoff = Date.parse(previousDay + "T17:00:00+09:00");
+    const since = Number.isFinite(previousCutoff) ? previousCutoff : until - 86400000;
+    const requests = collectOkirakubinOverseasLabelRequests_(firebaseGet_("products") || {}, since, until);
+    if (requests.length) {
+      const result = sendDiscordWebhook_(webhook, formatOkirakubinOverseasLabelDigest_(day, requests));
+      if (!result.ok) throw new Error("海外発送ラベルの定時通知に失敗しました。");
+    }
+    properties.setProperty(stateKey, day);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function collectOkirakubinOverseasLabelRequests_(productsByMember, since, until) {
+  const requests = new Map();
+  Object.entries(productsByMember).forEach(function(pair) {
+    const uid = pair[0];
+    Object.values(pair[1] || {}).forEach(function(product) {
+      const label = product && product.prepaidPrintLabel;
+      const requestedAt = Number(product && product.shippingRequestedAt);
+      if (product?.shippingRequest !== "海外発送" || label?.delivery !== "drive" || !label.fileId
+        || !label.requestId || label.requestId !== product.prepaidLabelDiscordRequestId
+        || !(requestedAt >= since && requestedAt < until)) return;
+      const key = JSON.stringify([uid, label.requestId]);
+      const numberings = product.shipmentGroupNumberings || product.numbering || product.orderNumber || "—";
+      requests.set(key, { numberings: numberings, service: product.serviceType === "ebay" ? "eBay" : "カメラ" });
+    });
+  });
+  return Array.from(requests.values());
+}
+
+function formatOkirakubinOverseasLabelDigest_(day, requests) {
+  const clean = function(value) { return String(value).replace(/[\r\n<>@]/g, " ").slice(0, 70); };
+  const lines = requests.slice(0, 16).map(function(item) {
+    return "・" + item.service + " / " + clean(item.numberings);
+  });
+  if (requests.length > lines.length) lines.push("ほか " + (requests.length - lines.length) + "件");
+  return ["【海外発送ラベル】" + day + " 17時分", "Drive保存済み " + requests.length + "件"]
+    .concat(lines, ["発送待ち情報から確認・印刷してください。", "カメラ https://szkyem.github.io/okirakubin/admin.html", "eBay https://szkyem.github.io/okirakubin/admin-ebay.html"])
+    .join("\n");
 }
 
 function firebasePatch_(path, value) {

@@ -655,6 +655,10 @@ textarea{min-height:62px;resize:vertical}
           <div class="form-group full">
             <label>QRコード・バーコード・ラベル画像 <span class="required">必須</span></label>
             <input id="prepaidLabelFile" type="file" accept="image/*,.pdf">
+            <div id="driveLabelUploadSection" style="display:none;">
+              <button type="button" class="secondary" id="driveLabelUploadBtn">PDFをDriveへアップロード</button>
+              <p id="driveLabelUploadStatus" class="member-meta" role="status"></p>
+            </div>
           </div>
           <div class="form-group full" id="batteryLabelCheckGroup" style="display:none;">
             <label>ラベル発行時「バッテリーあり」にチェックを入れたか <span class="required">必須</span></label>
@@ -827,6 +831,8 @@ let selectedProductIds = new Set();
 let selectedGssExportIds = new Set();
 let isGssExporting = false;
 let isShippingRequestSubmitting = false;
+let preparedDriveLabel = null;
+let isDriveLabelUploading = false;
 let activeService = "camera";
 
 const loginArea = document.getElementById("loginArea");
@@ -1748,6 +1754,73 @@ clearOriginBtn.addEventListener("click", () => {
 returnMethodSelect.addEventListener("change", updateShippingFormVisibility);
 internationalMethodSelect.addEventListener("change", updateShippingFormVisibility);
 
+function currentDriveLabelSelection() {
+  if (shippingRequestType.value !== "海外発送" || internationalMethodSelect.value !== "label") return null;
+  return {
+    file: document.getElementById("prepaidLabelFile").files[0],
+    date: internationalPickupDate.value,
+    uid: dataUid(),
+    ids: JSON.stringify([...selectedProductIds].sort())
+  };
+}
+
+function sameDriveLabelSelection(a, b) {
+  return Boolean(a && b && a.file === b.file && a.date === b.date && a.uid === b.uid && a.ids === b.ids);
+}
+
+function refreshDriveLabelUpload() {
+  const selection = currentDriveLabelSelection();
+  const section = document.getElementById("driveLabelUploadSection");
+  const upload = document.getElementById("driveLabelUploadBtn");
+  const status = document.getElementById("driveLabelUploadStatus");
+  const submit = document.getElementById("shippingSubmitBtn");
+  if (!sameDriveLabelSelection(preparedDriveLabel?.selection, selection)) preparedDriveLabel = null;
+  section.style.display = selection ? "" : "none";
+  upload.disabled = !selection?.file || !selection.date || isDriveLabelUploading || isShippingRequestSubmitting || Boolean(preparedDriveLabel) || isMemberWriteLocked();
+  submit.disabled = isShippingRequestSubmitting || isDriveLabelUploading || isMemberWriteLocked() || Boolean(selection && !preparedDriveLabel);
+  if (!isDriveLabelUploading) status.textContent = preparedDriveLabel
+    ? "Driveへのアップロードが完了しました。発送依頼を作成できます。"
+    : "PDFと集荷・発送予定日を選択してアップロードしてください。";
+}
+
+document.getElementById("driveLabelUploadBtn").addEventListener("click", async () => {
+  const selection = currentDriveLabelSelection();
+  if (isDriveLabelUploading || !selection?.file || !selection.date || !ensureWritableAction("PDFアップロード")) return;
+  if (!/\.pdf$/i.test(selection.file.name)) {
+    document.getElementById("driveLabelUploadStatus").textContent = "PDFファイルを選択してください。";
+    return;
+  }
+  const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
+  if (selection.date < cutoff.earliest || isShippingClosedDay(selection.date)) {
+    document.getElementById("driveLabelUploadStatus").textContent = "選択可能な集荷・発送予定日を指定してください。";
+    return;
+  }
+  const selectedIds = [...selectedProductIds];
+  const products = selectedShippingProducts("海外発送").filter((product) => selectedProductIds.has(product.id));
+  if (!products.length || products.length !== selectedIds.length) return;
+  isDriveLabelUploading = true;
+  refreshDriveLabelUpload();
+  const status = document.getElementById("driveLabelUploadStatus");
+  status.textContent = "Driveにアップロード中…";
+  let error = "";
+  try {
+    const label = await saveOverseasPrintLabel({
+      file: selection.file, selectedIds,
+      numberings: products.map((product) => product.numbering || "").filter(Boolean).join(" / "),
+      scheduledDate: selection.date
+    });
+    if (sameDriveLabelSelection(selection, currentDriveLabelSelection())) preparedDriveLabel = { selection, label };
+  } catch (exception) {
+    error = exception?.message || "Driveへのアップロードに失敗しました。";
+  } finally {
+    isDriveLabelUploading = false;
+    refreshDriveLabelUpload();
+    if (error) status.textContent = error + " もう一度アップロードしてください。";
+  }
+});
+
+shippingForm.addEventListener("change", refreshDriveLabelUpload);
+
 shippingForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError();
@@ -1855,6 +1928,10 @@ shippingForm.addEventListener("submit", async (event) => {
     showShippingError("QRコード・バーコード・ラベル画像を選択してください。");
     return;
   }
+  if (isInternationalLabel && !/\.pdf$/i.test(labelFile.name)) {
+    showShippingError("海外発送ラベルはPDFファイルを選択してください。");
+    return;
+  }
   if (isInternationalLabel && !batteryLabelCheckValue) {
     showShippingError("ラベル発行時に「バッテリーあり」へチェックを入れたか、「あり」または「なし」を選択してください。");
     batteryLabelCheck?.focus();
@@ -1896,6 +1973,11 @@ shippingForm.addEventListener("submit", async (event) => {
     const shipmentGroupNames = selectedProducts.map((product) => product.name || "").filter(Boolean).join(" / ");
     const shipmentGroupNumberings = selectedProducts.map((product) => product.numbering || "").filter(Boolean).join(" / ");
 
+    const driveLabel = isInternationalLabel && sameDriveLabelSelection(preparedDriveLabel?.selection, currentDriveLabelSelection())
+      ? preparedDriveLabel.label : null;
+    if (isInternationalLabel && !driveLabel) throw new Error("先にPDFをDriveにアップロードしてください。");
+
+    const confirmedAt = driveLabel ? Date.now() : now;
     const shippingUpdates = {};
     selectedIds.forEach((productId) => {
       const productUpdates = {
@@ -1915,26 +1997,27 @@ shippingForm.addEventListener("submit", async (event) => {
         shipmentGroupNames,
         shipmentGroupNumberings,
         prepaidLabelFileName: isFileLabelRequest ? labelFile.name || "" : "",
-        prepaidPrintLabel: null,
+        prepaidPrintLabel: driveLabel,
         prepaidLabelMemo: isFileLabelRequest ? labelMemo : "",
         batteryLabelCheck: batteryLabelCheckValue,
         labelAdjustmentRequested: isInternationalLabelPlanned,
-        prepaidLabelDiscordRequestId: isFileLabelRequest || isInternationalLabelPlanned
+        prepaidLabelDiscordRequestId: driveLabel?.requestId || (isFileLabelRequest || isInternationalLabelPlanned
           ? `${isReturnLabel ? "discord_return_label" : isInternationalLabel ? "discord_overseas_label" : isInternationalLabelPlanned ? "discord_overseas_label_plan" : "discord_label"}_${dataUid()}_${shipmentGroupId}_${now}`
-          : "",
+          : ""),
         prepaidLabelDiscordSentAt: "",
         prepaidLabelDiscordError: "",
-        shippingRequestedAt: now,
-        updatedAt: now
+        shippingRequestedAt: confirmedAt,
+        updatedAt: confirmedAt
       };
       Object.entries(productUpdates).forEach(([key, value]) => {
         shippingUpdates[`products/${dataUid()}/${productId}/${key}`] = value;
       });
     });
-    await update(ref(database), shippingUpdates);
+    if (driveLabel) await confirmOverseasShippingRequest(selectedIds, driveLabel, shippingUpdates);
+    else await update(ref(database), shippingUpdates);
 
     let prepaidLabelDiscordWarning = "";
-    if (isFileLabelRequest || isInternationalLabelPlanned) {
+    if (!isInternationalLabel && (isFileLabelRequest || isInternationalLabelPlanned)) {
       try {
         let labelDeliveryResult = null;
         if (isInternationalLabelPlanned) {
@@ -1990,6 +2073,7 @@ shippingForm.addEventListener("submit", async (event) => {
     }
 
     selectedProductIds.clear();
+    preparedDriveLabel = null;
     shippingForm.reset();
     closeShippingModal();
     let reloadWarning = "";
@@ -2000,6 +2084,8 @@ shippingForm.addEventListener("submit", async (event) => {
     }
     alert(isReturnPickup
       ? `集荷による返品依頼を作成しました。${reloadWarning}`
+      : isInternationalLabel
+      ? `PDFをDriveに保存し、海外発送依頼を作成しました。${reloadWarning}`
       : isFileLabelRequest || isInternationalLabelPlanned
       ? `${isReturnLabel ? "QRコード・バーコードでの返品依頼" : isInternationalLabelPlanned ? "海外発送のラベル調整依頼" : isInternationalLabel ? "海外発送ラベル依頼" : "ラベル発送依頼"}を作成しました。${prepaidLabelDiscordWarning || `\n\nDiscordへ${isInternationalLabelPlanned ? "調整依頼" : "ラベル"}を送信しました。`}${reloadWarning}`
       : `発送依頼を作成しました。${reloadWarning}`);
@@ -2009,8 +2095,8 @@ shippingForm.addEventListener("submit", async (event) => {
   } finally {
     isShippingRequestSubmitting = false;
     if (shippingSubmitBtn) {
-      shippingSubmitBtn.disabled = false;
       shippingSubmitBtn.textContent = "発送依頼を作成する";
+      refreshDriveLabelUpload();
     }
   }
 });
@@ -2458,28 +2544,38 @@ window.saveEbayLabel = async function(event, productId) {
   const submitButton = event.target.querySelector('button[type="submit"]');
   if (submitButton) { submitButton.disabled = true; submitButton.textContent = "送信中..."; }
   try {
-    await sendPrepaidLabelToDiscord({
+    if (!/\.pdf$/i.test(file.name)) throw new Error("海外発送ラベルはPDFファイルを選択してください。");
+    const printLabel = await saveOverseasPrintLabel({
       file,
-      memo: `配送サービス：${deliveryService}\n発送日：${shippingDate}`,
-      requestType: "eBay発送代行",
-      pickupScheduledDate: "",
-      selectedProducts: [product],
-      shipmentGroupNames: product.name || "",
-      shipmentGroupNumberings: product.orderNumber || product.sku || "",
-      requestId: `discord_ebay_label_${dataUid()}_${product.id}_${Date.now()}`
+      numberings: product.numbering || product.orderNumber || product.sku || "",
+      scheduledDate: shippingDate,
+      selectedIds: [product.id]
     });
-    await update(ref(database, `products/${dataUid()}/${product.id}`), {
+    const confirmedAt = Date.now();
+    const labelUpdates = {
       deliveryService,
       shippingDate,
-      labelFileName: file.name || "label.pdf",
-      labelReceivedAt: Date.now(),
+      labelFileName: file.name,
+      labelReceivedAt: confirmedAt,
       ebayStatus: "label_received",
-      updatedAt: Date.now()
-    });
+      productStage: "shipping_requested",
+      shippingStatus: "unshipped",
+      shippingRequest: "海外発送",
+      shippingRequestedAt: confirmedAt,
+      internationalMethod: "label",
+      pickupScheduledDate: shippingDate,
+      prepaidLabelFileName: file.name,
+      prepaidLabelDiscordRequestId: printLabel.requestId,
+      prepaidPrintLabel: printLabel,
+      updatedAt: confirmedAt
+    };
+    const updates = Object.fromEntries(Object.entries(labelUpdates).map(([key, value]) =>
+      [`products/${dataUid()}/${productId}/${key}`, value]));
+    await confirmOverseasShippingRequest([productId], printLabel, updates);
     closeModal();
     await loadData();
     setActiveService("ebay");
-    showSuccess("配送情報とラベルを送信しました。");
+    showSuccess("PDFをDriveに保存し、海外発送依頼を作成しました。");
   } catch (error) {
     console.error(error);
     showError(`ラベル送信に失敗しました。${error?.message || ""}`);
@@ -3221,6 +3317,7 @@ window.openShippingModal = function(type) {
   clearError();
   clearShippingError();
   shippingForm.reset();
+  preparedDriveLabel = null;
   shippingRequestType.value = type;
 
   if (returnMethodSelect) returnMethodSelect.value = "address";
@@ -3291,7 +3388,11 @@ function updateShippingFormVisibility() {
   const labelAdjustmentSection = document.getElementById("labelAdjustmentSection");
   if (labelAdjustmentSection) labelAdjustmentSection.style.display = isInternationalLabelPlanned ? "" : "none";
   const labelFile = document.getElementById("prepaidLabelFile");
-  if (labelFile) labelFile.required = isFileLabelRequest;
+  if (labelFile) {
+    labelFile.required = isFileLabelRequest;
+    labelFile.accept = isInternationalLabel ? "application/pdf,.pdf" : "image/*,.pdf";
+  }
+  refreshDriveLabelUpload();
   const batteryCheckGroup = document.getElementById("batteryLabelCheckGroup");
   if (batteryCheckGroup) batteryCheckGroup.style.display = isInternationalLabel ? "" : "none";
   if (batteryLabelCheck) {
@@ -3311,7 +3412,7 @@ function updateShippingFormVisibility() {
   const prepaidLabelHelp = document.getElementById("prepaidLabelHelp");
   if (prepaidLabelHelp) {
     prepaidLabelHelp.textContent = isInternationalLabel
-      ? "PDFまたは画像ファイルをDiscordへ送信し、Google Driveへ7日間一時保存します。発送メモは必要な場合のみ入力してください。"
+      ? "PDFをGoogle Driveに保存してから発送依頼を作成します。発送メモは必要な場合のみ入力してください。"
       : "画像本体はDiscordへ送信し、Google Driveへ7日間一時保存します。メモには、郵便局・セブンイレブン・ファミマなど、どこから発送すべきかを必ず入力してください。";
   }
 
@@ -4511,6 +4612,7 @@ async function callGasJson(action, payload = {}, options = {}) {
 
       const response = await fetch(requestUrl.toString(), {
         method: "POST",
+        signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
         body: JSON.stringify({
           ...payload,
           action,
@@ -4683,6 +4785,53 @@ async function exportProductInspectionToGss(productIds) {
   }
 }
 
+async function saveOverseasPrintLabel({ file, numberings, scheduledDate, selectedIds }) {
+  const { buildPrintLabel, saveDriveLabel, overseasLabelRequestId } = await import("./print-shipping-label.js?v=drive-label-2");
+  const uid = dataUid();
+  const requestId = await overseasLabelRequestId(file, uid, selectedIds, numberings, scheduledDate);
+  const products = await readOverseasLabelProducts(uid, selectedIds);
+  const existing = products[0]?.prepaidPrintLabel;
+  if (existing?.requestId === requestId && products.every((product) => hasConfirmedOverseasLabel(product, existing))) {
+    return existing;
+  }
+  if (products.some((product) => !product || product.shippingRequest || product.prepaidPrintLabel?.delivery === "drive")) {
+    throw new Error("商品が削除されたか、すでに発送依頼されています。画面を再読み込みしてください。");
+  }
+  const profile = memberProfileCache;
+  const memberFolder = [profile.managementNumber || uid, profile.adminDisplayName || profile.name].filter(Boolean).join("_");
+  return saveDriveLabel({
+    file, numberings, requestId, memberFolder,
+    build: buildPrintLabel,
+    save: (payload) => callGasJson("savePrintLabel", payload, { maxAttempts: 3, retryDelayMs: 3000, timeoutMs: 35000 }),
+    encode: fileToBase64
+  });
+}
+
+async function readOverseasLabelProducts(uid, selectedIds) {
+  return Promise.all(selectedIds.map(async (id) => (await get(ref(database, `products/${uid}/${id}`))).val()));
+}
+
+function hasConfirmedOverseasLabel(product, label) {
+  return product?.shippingRequest === "海外発送" && product.prepaidLabelDiscordRequestId === label.requestId
+    && product.prepaidPrintLabel?.requestId === label.requestId && product.prepaidPrintLabel?.fileId === label.fileId;
+}
+
+async function confirmOverseasShippingRequest(selectedIds, label, updates) {
+  const uid = dataUid();
+  const products = await readOverseasLabelProducts(uid, selectedIds);
+  if (products.every((product) => hasConfirmedOverseasLabel(product, label))) return;
+  if (products.some((product) => !product || product.shippingRequest || product.prepaidPrintLabel?.delivery === "drive")) {
+    throw new Error("PDFはDriveに保存済みですが、商品の状態が変わりました。画面を再読み込みしてください。");
+  }
+  try {
+    await update(ref(database), updates);
+  } catch {
+    const latest = await readOverseasLabelProducts(uid, selectedIds).catch(() => []);
+    if (latest.length === selectedIds.length && latest.every((product) => hasConfirmedOverseasLabel(product, label))) return;
+    throw new Error("PDFはDriveに保存済みですが、発送依頼の確定を確認できません。同じ商品とPDFで再試行してください。");
+  }
+}
+
 async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupScheduledDate, batteryLabelCheck, selectedProducts, shipmentGroupNames, shipmentGroupNumberings, requestId }) {
   if (!GAS_WEB_APP_URL) throw new Error("GAS_WEB_APP_URLが未設定です。");
   const labelWebhookUrl = memberProfileCache.discordLabelWebhookUrl || memberProfileCache.discordWebhookUrl || "";
@@ -4707,7 +4856,7 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
   const printSave = async () => {
     if (requestType !== "海外発送" || !/\.pdf$/i.test(file.name)) return;
     try {
-      const { buildPrintLabel } = await import("./print-shipping-label.js");
+      const { buildPrintLabel } = await import("./print-shipping-label.js?v=drive-label-2");
       const printFile = await buildPrintLabel(file, shipmentGroupNumberings);
       const profile = memberProfileCache;
       const memberFolder = [profile.managementNumber || dataUid(), profile.adminDisplayName || profile.name].filter(Boolean).join("_");
@@ -4843,7 +4992,9 @@ function shippingDetailHtml(product) {
         <div class="detail-heading">${isInternationalLabelPlanned ? "Discord調整" : "ラベル情報"}</div>
         <div class="detail-grid">
           <div class="detail-label">ファイル名</div><div>${escapeHtml(product.prepaidLabelFileName || "-")}</div>
-          <div class="detail-label">Discord送信</div><div>${product.prepaidLabelDiscordSentAt ? "送信済み" : "未送信"}</div>
+          ${product.prepaidPrintLabel?.delivery === "drive"
+            ? '<div class="detail-label">ラベル保存</div><div>Driveに保存済み</div>'
+            : `<div class="detail-label">Discord送信</div><div>${product.prepaidLabelDiscordSentAt ? "送信済み" : "未送信"}</div>`}
         </div>
       </div>
     ` : `
