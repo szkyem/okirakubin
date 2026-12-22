@@ -5704,7 +5704,7 @@ async function exportProductInspectionToGss(productIds) {
 }
 
 async function saveOverseasPrintLabel({ file, numberings, scheduledDate, selectedIds }) {
-  const { buildPrintLabel, saveDriveLabel, overseasLabelRequestId } = await import("./print-shipping-label.js?v=drive-label-2");
+  const { saveSourceDriveLabel, overseasLabelRequestId } = await import("./print-shipping-label.js?v=sorted-1");
   const uid = dataUid();
   const requestId = await overseasLabelRequestId(file, uid, selectedIds, numberings, scheduledDate);
   const products = await readOverseasLabelProducts(uid, selectedIds);
@@ -5715,12 +5715,9 @@ async function saveOverseasPrintLabel({ file, numberings, scheduledDate, selecte
   if (products.some((product) => !product || product.shippingRequest || product.prepaidPrintLabel?.delivery === "drive")) {
     throw new Error("商品が削除されたか、すでに発送依頼されています。画面を再読み込みしてください。");
   }
-  const profile = memberProfileCache;
-  const memberFolder = [profile.managementNumber || uid, profile.adminDisplayName || profile.name].filter(Boolean).join("_");
-  return saveDriveLabel({
-    file, numberings, requestId, memberFolder,
-    build: buildPrintLabel,
-    save: (payload) => callGasJson("savePrintLabel", payload, { maxAttempts: 3, retryDelayMs: 3000, timeoutMs: 35000 }),
+  return saveSourceDriveLabel({
+    file, requestId,
+    save: (payload) => callGasJson("saveSourceLabel", payload, { maxAttempts: 3, retryDelayMs: 3000, timeoutMs: 35000 }),
     encode: fileToBase64
   });
 }
@@ -5731,7 +5728,8 @@ async function readOverseasLabelProducts(uid, selectedIds) {
 
 function hasConfirmedOverseasLabel(product, label) {
   return product?.shippingRequest === "海外発送" && product.prepaidLabelDiscordRequestId === label.requestId
-    && product.prepaidPrintLabel?.requestId === label.requestId && product.prepaidPrintLabel?.fileId === label.fileId;
+    && product.prepaidPrintLabel?.requestId === label.requestId
+    && (product.prepaidPrintLabel?.fileId === label.fileId || product.prepaidPrintLabel?.sourceFileId === label.fileId);
 }
 
 async function confirmOverseasShippingRequest(selectedIds, label, updates) {

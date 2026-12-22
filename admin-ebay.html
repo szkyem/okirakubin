@@ -1496,6 +1496,7 @@
           <div class="shipping-sort-bar shipping-action-group">
             <strong>印刷</strong>
             <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分の一覧を印刷</button>
+            <button id="shippingBatchPrepareLabels" class="secondary-btn" type="button">選択分のラベルを仕分ける</button>
             <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
           </div>
           <div class="shipping-sort-bar shipping-action-group">
@@ -2134,13 +2135,101 @@
     window.addEventListener("focus", () => {
       if (currentUser && !appView.classList.contains("hidden")) shippingSorting.refreshLocations();
     });
+    document.getElementById("shippingBatchPrepareLabels").addEventListener("click", prepareSelectedShippingLabels);
     document.getElementById("shippingBatchPrintLabels").addEventListener("click", printSelectedShippingLabels);
 
     function currentPrintLabel(product) {
       const label = product.prepaidPrintLabel;
-      return shippingKey(product.shippingRequest) === "international" && label?.requestId
+      return shippingKey(product.shippingRequest) === "international" && label?.kind !== "source" && label?.requestId
         && label.requestId === product.prepaidLabelDiscordRequestId
         && /^[A-Za-z0-9_-]+$/.test(label.fileId || "") ? label : null;
+    }
+
+    function sourcePrintLabel(product) {
+      if (shippingKey(product.shippingRequest) !== "international" || currentPrintLabel(product)) return null;
+      const label = product.prepaidPrintLabel;
+      const requestId = product.prepaidLabelDiscordRequestId;
+      const fileId = label?.kind === "source" && label.requestId === requestId ? label.fileId : product.prepaidLabelBackupFileId;
+      return requestId && /^[A-Za-z0-9_-]+$/.test(fileId || "") ? { requestId, fileId } : null;
+    }
+
+    async function prepareSelectedShippingLabels(event) {
+      const selected = shippingBatchUnitsCache.filter((unit, index) =>
+        shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked
+      );
+      const pending = selected.filter((unit) => sourcePrintLabel(unit.parent));
+      if (!pending.length) {
+        reportLabelPrint("仕分けできる元のPDFがありません。元のPDFが保存済みの商品を選択してください。", true);
+        return;
+      }
+      const button = event.currentTarget;
+      button.disabled = true;
+      const failures = [];
+      let count = 0;
+      try {
+        const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-1");
+        const user = currentUser;
+        const idToken = await user.getIdToken();
+        for (const unit of pending) {
+          reportLabelPrint(`ラベル仕分け中 ${count + failures.length + 1} / ${pending.length}件`);
+          try {
+            const source = sourcePrintLabel(unit.parent);
+            const authInfo = { actorUid: user.uid, idToken, memberUid: unit.member.uid, productId: unit.parent.id,
+              shipmentRequestId: source.requestId, expectedFileId: source.fileId };
+            const options = { maxAttempts: 1, signal: AbortSignal.timeout(35000) };
+            const raw = await callGasJson("readSourceLabel", authInfo, options);
+            if (!raw?.ok || !raw.fileBase64) throw new Error(raw?.error || "元のPDFを読み込めませんでした。");
+            const bytes = Uint8Array.from(atob(raw.fileBase64), (char) => char.charCodeAt(0));
+            const original = new File([bytes], raw.originalFileName || "label.pdf", { type: "application/pdf" });
+            const printed = await buildPrintLabel(original, unit.displayNumberings);
+            const dataUrl = await fileToDataUrl(printed);
+            const saved = await callGasJson("saveSortedLabel", {
+              ...authInfo, fileName: printed.name, fileBase64: dataUrl.split(",")[1]
+            }, { maxAttempts: 1, signal: AbortSignal.timeout(35000) });
+            if (!saved?.ok || !/^[A-Za-z0-9_-]+$/.test(saved.fileId || "") || !saved.fileUrl) {
+              throw new Error(saved?.error || "仕分け済みPDFの保存に失敗しました。");
+            }
+            const label = { requestId: source.requestId, sourceFileId: source.fileId, fileId: saved.fileId,
+              fileUrl: saved.fileUrl, registeredDate: saved.registeredDate || raw.registeredDate, delivery: "drive", kind: "print" };
+            const updates = {};
+            for (const product of unit.products) {
+              const path = `products/${unit.member.uid}/${product.id}`;
+              const latest = (await get(ref(db, path))).val();
+              if (latest?.prepaidLabelDiscordRequestId !== source.requestId || sourcePrintLabel(latest)?.fileId !== source.fileId) {
+                throw new Error("発送依頼が変更されました。再読み込みしてください。");
+              }
+              updates[path + "/prepaidPrintLabel"] = label;
+            }
+            await update(ref(db), updates);
+            // Original PDF remains available if finalization of its retention period fails.
+            try {
+              await callGasJson("finalizeSortedLabel", { ...authInfo, sortedFileId: label.fileId },
+                { maxAttempts: 1, signal: AbortSignal.timeout(15000) });
+            } catch (error) {
+              console.warn("元PDFの削除予定日の設定に失敗しました。", error);
+            }
+            unit.products.forEach((product) => { product.prepaidPrintLabel = label; });
+            const index = shippingBatchUnitsCache.indexOf(unit);
+            const cell = shippingBatchBody.querySelector(`[data-shipping-batch-index="${index}"] [data-print-label-status]`);
+            if (cell) {
+              const link = document.createElement("a");
+              link.href = "https://drive.google.com/open?id=" + encodeURIComponent(label.fileId);
+              link.target = "_blank";
+              link.rel = "noopener";
+              link.textContent = "印刷用PDF";
+              cell.replaceChildren(link);
+            }
+            count++;
+          } catch (error) {
+            failures.push(`${unit.displayNumberings}：${error?.message || "仕分けに失敗しました。"}`);
+          }
+        }
+        reportLabelPrint(`仕分け完了：${count}件。${failures.length ? "\n" + failures.join("\n") : "選択分のラベルを印刷できます。"}`, Boolean(failures.length));
+      } catch (error) {
+        reportLabelPrint(error?.message || "ラベル仕分けに失敗しました。", true);
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function reportLabelPrint(message, failed = false) {
@@ -2163,7 +2252,7 @@
       const otherCount = selected.length - printable.length - unavailable.length;
       const skipped = [
         otherCount ? `国内発送等の ${otherCount}件はラベル印刷の対象外です。` : "",
-        unavailable.length ? `印刷用PDFがない海外発送：${unavailable.map((unit) => unit.displayNumberings).join("、")}` : ""
+        unavailable.length ? `印刷用PDFがない海外発送（元PDFが保存済みの場合は仕分けを実行）：${unavailable.map((unit) => unit.displayNumberings).join("、")}` : ""
       ].filter(Boolean).join("\n");
       if (!printable.length) {
         reportLabelPrint(`印刷できるPDFがありません。${skipped ? "\n" + skipped : ""}`, true);
@@ -2179,7 +2268,7 @@
       button.disabled = true;
       reportLabelPrint(`${printable.length}件のラベルを読み込んでいます…${skipped ? "\n" + skipped : ""}`);
       try {
-        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=drive-label-2");
+        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=sorted-1");
         const user = currentUser;
         const idToken = await user.getIdToken();
         async function* readLabels() {
@@ -3775,8 +3864,8 @@
               ${shippingKey(product.shippingRequest) === "international" ? `<div class="member-meta">集荷予定日：${escapeHtml(product.pickupScheduledDate || "未設定")}</div>` : ""}
               ${shippingKey(product.shippingRequest) === "international" && product.internationalMethod === "label"
                 ? (currentPrintLabel(product)
-                  ? `<div><a href="https://drive.google.com/open?id=${escapeAttr(currentPrintLabel(product).fileId)}" target="_blank" rel="noopener">印刷用PDF</a></div>`
-                  : '<div class="member-meta">印刷用PDFなし</div>') : ""}
+                  ? `<div data-print-label-status><a href="https://drive.google.com/open?id=${escapeAttr(currentPrintLabel(product).fileId)}" target="_blank" rel="noopener">印刷用PDF</a></div>`
+                  : (sourcePrintLabel(product) ? `<div class="member-meta" data-print-label-status><a href="https://drive.google.com/open?id=${escapeAttr(sourcePrintLabel(product).fileId)}" target="_blank" rel="noopener">元PDF</a>・仕分け待ち</div>` : '<div class="member-meta">元PDFなし</div>')) : ""}
               ${shippingKey(product.shippingRequest) === "return" && product.returnMethod === "pickup" ? `<div class="member-meta">集荷依頼日時：${escapeHtml(formatPickupDateTime(product.returnPickupDateTime))}</div>` : ""}
             </td>
             <td>${thanksCardShippingHtml(unit.products)}</td>
@@ -5506,7 +5595,7 @@
             <span>${isReturnLabel ? "返品ラベル" : isInternationalLabel ? "海外発送ラベル" : isInternationalLabelPlanned ? "ラベル調整" : "発送先"}</span>
           </div>
           ${!isLabelWorkflow && product.shippingRequest === "国内発送" ? `<div class="info-grid" style="margin-bottom:12px;"><div class="info-label">ゆうパケット希望</div><div class="info-value">${product.preferYuPacket ? "ゆうパケットを希望する" : "－"}</div></div>` : ""}
-          <div class="info-value">${product.prepaidPrintLabel?.delivery === "drive" && currentPrintLabel(product) ? `ファイル名：${escapeHtml(product.prepaidLabelFileName || "-")}<br>Driveに保存済み<br><a href="https://drive.google.com/open?id=${escapeAttr(product.prepaidPrintLabel.fileId)}" target="_blank" rel="noopener">印刷用PDFを開く</a>` : isLabelWorkflow ? `${isInternationalLabelPlanned ? "添付ファイルなし" : `ファイル名：${escapeHtml(product.prepaidLabelFileName || "-")}`}<br>Discord送信：${product.prepaidLabelDiscordSentAt ? "送信済み" : '<strong style="color:#b42318;">未送信</strong>'}${product.prepaidLabelDiscordError ? `<br>失敗内容：${escapeHtml(product.prepaidLabelDiscordError)}` : ""}${product.prepaidLabelBackupFileUrl ? `<br><a href="${escapeAttr(product.prepaidLabelBackupFileUrl)}" target="_blank" rel="noopener">一時保存PDFを開く</a><br>自動削除予定：${escapeHtml(formatDateTime(product.prepaidLabelBackupExpiresAt))}${!product.prepaidLabelDiscordSentAt && product.prepaidLabelBackupFileId ? `<br><button class="mini-btn" style="margin-top:10px;" onclick="retryPrepaidLabelDiscord('${escapeAttr(uid)}','${escapeAttr(productId)}')">保存済みPDFをDiscordへ再送</button>` : ""}` : product.prepaidLabelBackupError ? `<br>Drive保存：失敗（${escapeHtml(product.prepaidLabelBackupError)}）` : "<br>Drive保存：未保存"}` : formatShippingInfo(product.shippingDestination)}</div>
+          <div class="info-value">${sourcePrintLabel(product) && product.prepaidPrintLabel?.kind === "source" ? `ファイル名：${escapeHtml(product.prepaidLabelFileName || "-")}<br>元PDF保存済み・仕分け待ち<br><a href="https://drive.google.com/open?id=${escapeAttr(sourcePrintLabel(product).fileId)}" target="_blank" rel="noopener">元PDFを開く</a>` : product.prepaidPrintLabel?.delivery === "drive" && currentPrintLabel(product) ? `ファイル名：${escapeHtml(product.prepaidLabelFileName || "-")}<br>Driveに保存済み<br><a href="https://drive.google.com/open?id=${escapeAttr(product.prepaidPrintLabel.fileId)}" target="_blank" rel="noopener">印刷用PDFを開く</a>` : isLabelWorkflow ? `${isInternationalLabelPlanned ? "添付ファイルなし" : `ファイル名：${escapeHtml(product.prepaidLabelFileName || "-")}`}<br>Discord送信：${product.prepaidLabelDiscordSentAt ? "送信済み" : '<strong style="color:#b42318;">未送信</strong>'}${product.prepaidLabelDiscordError ? `<br>失敗内容：${escapeHtml(product.prepaidLabelDiscordError)}` : ""}${product.prepaidLabelBackupFileUrl ? `<br><a href="${escapeAttr(product.prepaidLabelBackupFileUrl)}" target="_blank" rel="noopener">一時保存PDFを開く</a><br>自動削除予定：${escapeHtml(formatDateTime(product.prepaidLabelBackupExpiresAt))}${!product.prepaidLabelDiscordSentAt && product.prepaidLabelBackupFileId ? `<br><button class="mini-btn" style="margin-top:10px;" onclick="retryPrepaidLabelDiscord('${escapeAttr(uid)}','${escapeAttr(productId)}')">保存済みPDFをDiscordへ再送</button>` : ""}` : product.prepaidLabelBackupError ? `<br>Drive保存：失敗（${escapeHtml(product.prepaidLabelBackupError)}）` : "<br>Drive保存：未保存"}` : formatShippingInfo(product.shippingDestination)}</div>
         </div>
 
         <div class="info-box">

@@ -85,3 +85,16 @@ export async function mergeShippingLabelPdfs(files) {
   }
   return merged.save();
 }
+
+
+export async function saveSourceDriveLabel({ file, requestId, save, encode }) {
+  const saved = await save({
+    fileName: file.name,
+    fileBase64: await encode(file),
+    requestId: "source_" + requestId
+  });
+  if (!saved?.ok || !/^[A-Za-z0-9_-]+$/.test(saved.fileId || "") || !/^https:\/\/drive\.google\.com\//.test(saved.fileUrl || "")) {
+    throw new Error(saved?.error || "元のPDFをDriveに保存できませんでした。");
+  }
+  return { fileId: saved.fileId, fileUrl: saved.fileUrl, requestId, registeredDate: saved.registeredDate, delivery: "drive", kind: "source" };
+}
