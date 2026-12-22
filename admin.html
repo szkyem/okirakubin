@@ -1971,7 +1971,7 @@
       const failures = [];
       let count = 0;
       try {
-        const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-1");
+        const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-2");
         const user = currentUser;
         const idToken = await user.getIdToken();
         for (const unit of pending) {
@@ -2072,7 +2072,7 @@
       button.disabled = true;
       reportLabelPrint(`${printable.length}件のラベルを読み込んでいます…${skipped ? "\n" + skipped : ""}`);
       try {
-        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=sorted-1");
+        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=sorted-2");
         const user = currentUser;
         const idToken = await user.getIdToken();
         async function* readLabels() {

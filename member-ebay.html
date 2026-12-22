@@ -5704,7 +5704,7 @@ async function exportProductInspectionToGss(productIds) {
 }
 
 async function saveOverseasPrintLabel({ file, numberings, scheduledDate, selectedIds }) {
-  const { saveSourceDriveLabel, overseasLabelRequestId } = await import("./print-shipping-label.js?v=sorted-1");
+  const { saveSourceDriveLabel, overseasLabelRequestId } = await import("./print-shipping-label.js?v=sorted-2");
   const uid = dataUid();
   const requestId = await overseasLabelRequestId(file, uid, selectedIds, numberings, scheduledDate);
   const products = await readOverseasLabelProducts(uid, selectedIds);
