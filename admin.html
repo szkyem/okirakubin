@@ -1964,6 +1964,16 @@
       return requestId && /^[A-Za-z0-9_-]+$/.test(fileId || "") ? { requestId, fileId } : null;
     }
 
+    function renderShippingLabelLinks(product) {
+      const printed = currentPrintLabel(product);
+      const source = sourcePrintLabel(product, true);
+      const links = [];
+      if (printed) links.push(`<a href="https://drive.google.com/open?id=${escapeAttr(printed.fileId)}" target="_blank" rel="noopener">印刷用PDF</a>`);
+      if (source) links.push(`<a href="https://drive.google.com/open?id=${escapeAttr(source.fileId)}" target="_blank" rel="noopener">元PDF</a>${printed ? "" : "・仕分け待ち"}`);
+      if (!links.length) return "元PDFなし";
+      return links.join("<br>");
+    }
+
     async function prepareSelectedShippingLabels(event) {
       const selected = shippingBatchUnitsCache.filter((unit, index) =>
         shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked
@@ -1979,7 +1989,7 @@
       const failures = recreate ? selected.filter((unit) => !sourcePrintLabel(unit.parent, true)).map((unit) => `${unit.displayNumberings}：元PDFなし、または海外発送ラベル対象外`) : [];
       let count = 0;
       try {
-        const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-2");
+        const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-3");
         const user = currentUser;
         const idToken = await user.getIdToken();
         for (const unit of pending) {
@@ -1996,7 +2006,7 @@
             const printed = await buildPrintLabel(original, unit.displayNumberings);
             const dataUrl = await fileToDataUrl(printed);
             const saved = await callGasJson("saveSortedLabel", {
-              ...authInfo, fileName: `全ページ_${printed.name}`, fileBase64: dataUrl.split(",")[1]
+              ...authInfo, fileName: `余白付き全ページ_${printed.name}`, fileBase64: dataUrl.split(",")[1]
             }, { maxAttempts: 1, signal: AbortSignal.timeout(35000) });
             if (!saved?.ok || !/^[A-Za-z0-9_-]+$/.test(saved.fileId || "") || !saved.fileUrl) {
               throw new Error(saved?.error || "仕分け済みPDFの保存に失敗しました。");
@@ -2023,14 +2033,7 @@
             unit.products.forEach((product) => { product.prepaidPrintLabel = label; });
             const index = shippingBatchUnitsCache.indexOf(unit);
             const cell = shippingBatchBody.querySelector(`[data-shipping-batch-index="${index}"] [data-print-label-status]`);
-            if (cell) {
-              const link = document.createElement("a");
-              link.href = "https://drive.google.com/open?id=" + encodeURIComponent(label.fileId);
-              link.target = "_blank";
-              link.rel = "noopener";
-              link.textContent = "印刷用PDF";
-              cell.replaceChildren(link);
-            }
+            if (cell) cell.innerHTML = renderShippingLabelLinks(unit.parent);
             count++;
           } catch (error) {
             failures.push(`${unit.displayNumberings}：${error?.message || "仕分けに失敗しました。"}`);
@@ -2080,7 +2083,7 @@
       button.disabled = true;
       reportLabelPrint(`${printable.length}件のラベルを読み込んでいます…${skipped ? "\n" + skipped : ""}`);
       try {
-        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=sorted-2");
+        const { mergeShippingLabelPdfs } = await import("./print-shipping-label.js?v=sorted-3");
         const user = currentUser;
         const idToken = await user.getIdToken();
         async function* readLabels() {
@@ -3374,9 +3377,7 @@
               <button class="mini-btn" type="button" onclick="openShippingInfo('${escapeAttr(member.uid)}','${escapeAttr(product.id)}')">詳細</button>
               ${shippingKey(product.shippingRequest) === "international" ? `<div class="member-meta">集荷予定日：${escapeHtml(product.pickupScheduledDate || "未設定")}</div>` : ""}
               ${shippingKey(product.shippingRequest) === "international" && product.internationalMethod === "label"
-                ? (currentPrintLabel(product)
-                  ? `<div data-print-label-status><a href="https://drive.google.com/open?id=${escapeAttr(currentPrintLabel(product).fileId)}" target="_blank" rel="noopener">印刷用PDF</a></div>`
-                  : (sourcePrintLabel(product) ? `<div class="member-meta" data-print-label-status><a href="https://drive.google.com/open?id=${escapeAttr(sourcePrintLabel(product).fileId)}" target="_blank" rel="noopener">元PDF</a>・仕分け待ち</div>` : '<div class="member-meta">元PDFなし</div>')) : ""}
+                ? `<div class="member-meta" data-print-label-status>${renderShippingLabelLinks(product)}</div>` : ""}
               ${shippingKey(product.shippingRequest) === "return" && product.returnMethod === "pickup" ? `<div class="member-meta">集荷依頼日時：${escapeHtml(formatPickupDateTime(product.returnPickupDateTime))}</div>` : ""}
             </td>
             <td>${thanksCardShippingHtml(unit.products)}</td>

@@ -1,7 +1,7 @@
 export async function buildPrintLabel(file, numberings) {
   const numbers = String(numberings || "").trim();
   if (!numbers || numbers === "-") throw new Error("商品ナンバリングがありません。");
-  const { PDFDocument, degrees } = await import("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm");
+  const { PDFDocument, degrees, rgb } = await import("https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm");
   const pdf = await PDFDocument.load(await file.arrayBuffer());
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -19,20 +19,46 @@ export async function buildPrintLabel(file, numberings) {
   context.font = fileFont;
   context.fillText(file.name, fileX, 40, canvas.width - fileX - 4);
   const image = await pdf.embedPng(canvas.toDataURL("image/png"));
-  const scale = Math.min(0.25, 135 / image.width);
-  const imageHeight = image.height * scale;
-  const inset = 15;
+  const inset = 12;
+  const headerHeight = 28;
   for (const page of pdf.getPages()) {
     const { x, y, width, height } = page.getCropBox();
     const angle = ((page.getRotation().angle % 360) + 360) % 360;
-    const origins = {
-      0: [x + inset, y + height - inset - imageHeight],
-      90: [x + inset + imageHeight, y + inset],
-      180: [x + width - inset, y + inset + imageHeight],
-      270: [x + width - inset - imageHeight, y + height - inset]
+    const visibleWidth = angle === 90 || angle === 270 ? height : width;
+    const scale = Math.min(0.25, 135 / image.width, (visibleWidth - 2 * inset) / image.width);
+    if (scale <= 0) throw new Error("PDFの用紙サイズが小さすぎます。");
+    const imageHeight = image.height * scale;
+
+    // Add a dedicated header outside the original visible page, keeping label and barcode content intact.
+    const headers = {
+      0: { x, y: y + height, width, height: headerHeight },
+      90: { x: x - headerHeight, y, width: headerHeight, height },
+      180: { x, y: y - headerHeight, width, height: headerHeight },
+      270: { x: x + width, y, width: headerHeight, height }
     };
-    const [left, bottom] = origins[angle];
-    page.drawImage(image, { x: left, y: bottom, width: image.width * scale, height: imageHeight, rotate: degrees(angle) });
+    const header = headers[angle];
+    if (!header) throw new Error("PDFの回転方向に対応できません。");
+    const crop = {
+      x: Math.min(x, header.x), y: Math.min(y, header.y),
+      right: Math.max(x + width, header.x + header.width),
+      top: Math.max(y + height, header.y + header.height)
+    };
+    const media = page.getMediaBox();
+    const left = Math.min(media.x, crop.x);
+    const bottom = Math.min(media.y, crop.y);
+    page.setMediaBox(left, bottom, Math.max(media.x + media.width, crop.right) - left,
+      Math.max(media.y + media.height, crop.top) - bottom);
+    page.setCropBox(crop.x, crop.y, crop.right - crop.x, crop.top - crop.y);
+    page.drawRectangle({ ...header, color: rgb(1, 1, 1), borderWidth: 0 });
+
+    const origins = {
+      0: [x + inset, y + height + headerHeight - inset - imageHeight],
+      90: [x - headerHeight + inset + imageHeight, y + inset],
+      180: [x + width - inset, y - headerHeight + inset + imageHeight],
+      270: [x + width + headerHeight - inset - imageHeight, y + height - inset]
+    };
+    const [stampX, stampY] = origins[angle];
+    page.drawImage(image, { x: stampX, y: stampY, width: image.width * scale, height: imageHeight, rotate: degrees(angle) });
   }
   const prefix = numbers.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 70);
   return new File([await pdf.save()], `${prefix}__${file.name}`, { type: "application/pdf" });
