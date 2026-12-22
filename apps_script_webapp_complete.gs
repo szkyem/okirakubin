@@ -624,7 +624,7 @@ function readPrintLabel_(body, mode = "print") {
     }
     if (mode !== "print") {
       const sourceId = label?.kind === "source" && label.requestId === requestId
-        ? label.fileId : product.prepaidLabelBackupFileId;
+        ? label.fileId : (label?.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
       if (!validKey(String(sourceId || "")) || sourceId !== body.expectedFileId) {
         return json_({ ok: false, error: "元のPDFと発送依頼の紐づけを確認できません。" });
       }

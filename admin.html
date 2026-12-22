@@ -1372,6 +1372,7 @@
             <strong>印刷</strong>
             <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分の一覧を印刷</button>
             <button id="shippingBatchPrepareLabels" class="secondary-btn" type="button">選択分のラベルを仕分ける</button>
+            <button id="shippingBatchRecreateLabels" class="secondary-btn" type="button">選択分の印刷用PDFを再作成</button>
             <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
           </div>
           <div class="shipping-sort-bar shipping-action-group">
@@ -1940,6 +1941,7 @@
       if (currentUser && !appView.classList.contains("hidden")) shippingSorting.refreshLocations();
     });
     document.getElementById("shippingBatchPrepareLabels").addEventListener("click", prepareSelectedShippingLabels);
+    document.getElementById("shippingBatchRecreateLabels").addEventListener("click", prepareSelectedShippingLabels);
     document.getElementById("shippingBatchPrintLabels").addEventListener("click", printSelectedShippingLabels);
 
     function currentPrintLabel(product) {
@@ -1949,11 +1951,11 @@
         && /^[A-Za-z0-9_-]+$/.test(label.fileId || "") ? label : null;
     }
 
-    function sourcePrintLabel(product) {
-      if (shippingKey(product.shippingRequest) !== "international" || currentPrintLabel(product)) return null;
+    function sourcePrintLabel(product, allowPrepared = false) {
+      if (shippingKey(product.shippingRequest) !== "international" || (!allowPrepared && currentPrintLabel(product))) return null;
       const label = product.prepaidPrintLabel;
       const requestId = product.prepaidLabelDiscordRequestId;
-      const fileId = label?.kind === "source" && label.requestId === requestId ? label.fileId : product.prepaidLabelBackupFileId;
+      const fileId = label?.kind === "source" && label.requestId === requestId ? label.fileId : (label?.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
       return requestId && /^[A-Za-z0-9_-]+$/.test(fileId || "") ? { requestId, fileId } : null;
     }
 
@@ -1961,23 +1963,24 @@
       const selected = shippingBatchUnitsCache.filter((unit, index) =>
         shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked
       );
-      const pending = selected.filter((unit) => sourcePrintLabel(unit.parent));
+      const recreate = event.currentTarget.id === "shippingBatchRecreateLabels";
+      const pending = selected.filter((unit) => sourcePrintLabel(unit.parent, recreate));
       if (!pending.length) {
         reportLabelPrint("仕分けできる元のPDFがありません。元のPDFが保存済みの商品を選択してください。", true);
         return;
       }
-      const button = event.currentTarget;
-      button.disabled = true;
-      const failures = [];
+      const buttons = [document.getElementById("shippingBatchPrepareLabels"), document.getElementById("shippingBatchRecreateLabels")];
+      buttons.forEach((button) => { button.disabled = true; });
+      const failures = recreate ? selected.filter((unit) => !sourcePrintLabel(unit.parent, true)).map((unit) => `${unit.displayNumberings}：元PDFなし、または海外発送ラベル対象外`) : [];
       let count = 0;
       try {
         const { buildPrintLabel } = await import("./print-shipping-label.js?v=sorted-2");
         const user = currentUser;
         const idToken = await user.getIdToken();
         for (const unit of pending) {
-          reportLabelPrint(`ラベル仕分け中 ${count + failures.length + 1} / ${pending.length}件`);
+          reportLabelPrint(`ラベル仕分け中 ${pending.indexOf(unit) + 1} / ${pending.length}件`);
           try {
-            const source = sourcePrintLabel(unit.parent);
+            const source = sourcePrintLabel(unit.parent, recreate);
             const authInfo = { actorUid: user.uid, idToken, memberUid: unit.member.uid, productId: unit.parent.id,
               shipmentRequestId: source.requestId, expectedFileId: source.fileId };
             const options = { maxAttempts: 1, signal: AbortSignal.timeout(35000) };
@@ -1988,7 +1991,7 @@
             const printed = await buildPrintLabel(original, unit.displayNumberings);
             const dataUrl = await fileToDataUrl(printed);
             const saved = await callGasJson("saveSortedLabel", {
-              ...authInfo, fileName: printed.name, fileBase64: dataUrl.split(",")[1]
+              ...authInfo, fileName: `全ページ_${printed.name}`, fileBase64: dataUrl.split(",")[1]
             }, { maxAttempts: 1, signal: AbortSignal.timeout(35000) });
             if (!saved?.ok || !/^[A-Za-z0-9_-]+$/.test(saved.fileId || "") || !saved.fileUrl) {
               throw new Error(saved?.error || "仕分け済みPDFの保存に失敗しました。");
@@ -1999,7 +2002,7 @@
             for (const product of unit.products) {
               const path = `products/${unit.member.uid}/${product.id}`;
               const latest = (await get(ref(db, path))).val();
-              if (latest?.prepaidLabelDiscordRequestId !== source.requestId || sourcePrintLabel(latest)?.fileId !== source.fileId) {
+              if (latest?.prepaidLabelDiscordRequestId !== source.requestId || sourcePrintLabel(latest, recreate)?.fileId !== source.fileId) {
                 throw new Error("発送依頼が変更されました。再読み込みしてください。");
               }
               updates[path + "/prepaidPrintLabel"] = label;
@@ -2032,7 +2035,7 @@
       } catch (error) {
         reportLabelPrint(error?.message || "ラベル仕分けに失敗しました。", true);
       } finally {
-        button.disabled = false;
+        buttons.forEach((button) => { button.disabled = false; });
       }
     }
 
