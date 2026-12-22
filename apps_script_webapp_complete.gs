@@ -537,35 +537,36 @@ function handleDiscordNotifyDriveFile_(body) {
   }
 }
 
-function savePrintLabel_(body, folderId = OKIRAKUBIN_PRINT_LABEL_FOLDER_ID) {
-  const originalName = String(body.fileName || "");
-  const safeName = sanitizeName_(originalName.replace(/\.pdf$/i, ""));
-  const member = sanitizeName_(String(body.memberFolder || ""));
-  const requestId = normalizeRequestId_(body.requestId || "");
-  const durable = /^print_drive_overseas_label_[a-f0-9]{64}$/.test(requestId);
-  const name = durable ? safeName.slice(0, 90) + "__" + requestId + ".pdf" : safeName.slice(0, 175) + ".pdf";
-  const bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
+function savePrintLabel_(body, folderId) {
+  if (typeof folderId === "undefined") folderId = OKIRAKUBIN_PRINT_LABEL_FOLDER_ID;
+  var originalName = String(body.fileName || "");
+  var safeName = sanitizeName_(originalName.replace(/\.pdf$/i, ""));
+  var member = sanitizeName_(String(body.memberFolder || ""));
+  var requestId = normalizeRequestId_(body.requestId || "");
+  var durable = /^print_drive_overseas_label_[a-f0-9]{64}$/.test(requestId);
+  var name = durable ? safeName.slice(0, 90) + "__" + requestId + ".pdf" : safeName.slice(0, 175) + ".pdf";
+  var bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
   if (!/\.pdf$/i.test(originalName) || !member || !requestId || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
     return json_({ ok: false, error: "印刷用PDFの保存情報が不足しています。" });
   }
-  const lock = LockService.getScriptLock();
+  var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const root = DriveApp.getFolderById(folderId);
-    const scheduled = String(body.registeredDate || body.scheduledDate || "");
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(scheduled) ? scheduled : Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
-    const folder = getOrCreatePrintLabelFolder_(getOrCreatePrintLabelFolder_(root, date), member);
-    const files = folder.getFilesByName(name);
+    var root = DriveApp.getFolderById(folderId);
+    var scheduled = String(body.registeredDate || body.scheduledDate || "");
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(scheduled) ? scheduled : Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+    var folder = getOrCreatePrintLabelFolder_(getOrCreatePrintLabelFolder_(root, date), member);
+    var files = folder.getFilesByName(name);
     while (files.hasNext()) {
-      const existing = files.next();
-      const description = existing.getDescription();
+      var existing = files.next();
+      var description = existing.getDescription();
       if (!existing.isTrashed() && existing.getMimeType() === "application/pdf" && existing.getSize() > 0
         && (description === requestId || (durable && !description))) {
         if (!description) existing.setDescription(requestId);
         return json_({ ok: true, fileId: existing.getId(), fileUrl: existing.getUrl(), registeredDate: date });
       }
     }
-    const file = folder.createFile(Utilities.newBlob(bytes, "application/pdf", name));
+    var file = folder.createFile(Utilities.newBlob(bytes, "application/pdf", name));
     file.setDescription(requestId);
     if (file.isTrashed() || file.getSize() !== bytes.length || file.getDescription() !== requestId) {
       throw new Error("Driveに保存したPDFを確認できませんでした。");
@@ -576,61 +577,70 @@ function savePrintLabel_(body, folderId = OKIRAKUBIN_PRINT_LABEL_FOLDER_ID) {
   }
 }
 
-function readPrintLabel_(body, mode = "print") {
-  const actorUid = String(body.actorUid || "");
-  const memberUid = String(body.memberUid || "");
-  const productId = String(body.productId || "");
-  const token = String(body.idToken || "");
-  const validKey = function (value) { return /^[A-Za-z0-9_-]{1,128}$/.test(value); };
+function readPrintLabel_(body, mode) {
+  if (typeof mode === "undefined") mode = "print";
+  var actorUid = String(body.actorUid || "");
+  var memberUid = String(body.memberUid || "");
+  var productId = String(body.productId || "");
+  var token = String(body.idToken || "");
+  var validKey = function (value) { return /^[A-Za-z0-9_-]{1,128}$/.test(value); };
   if (!token || !validKey(actorUid) || !validKey(memberUid) || !validKey(productId)) {
     return json_({ ok: false, error: "印刷用ラベルの指定が無効です。" });
   }
   try {
-    const account = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI", {
+    var account = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI", {
       method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: token }), muteHttpExceptions: true
     });
-    const users = account.getResponseCode() === 200 ? JSON.parse(account.getContentText()).users || [] : [];
-    const base = "https://okirakubin-manager-default-rtdb.asia-southeast1.firebasedatabase.app/";
-    const read = function (path) {
-      const response = UrlFetchApp.fetch(base + path + ".json?auth=" + encodeURIComponent(token), { muteHttpExceptions: true });
+    var users = account.getResponseCode() === 200 ? JSON.parse(account.getContentText()).users || [] : [];
+    var base = "https://okirakubin-manager-default-rtdb.asia-southeast1.firebasedatabase.app/";
+    var read = function (path) {
+      var response = UrlFetchApp.fetch(base + path + ".json?auth=" + encodeURIComponent(token), { muteHttpExceptions: true });
       return response.getResponseCode() === 200 ? JSON.parse(response.getContentText()) : null;
     };
     if (!users[0] || users[0].localId !== actorUid || !read("admins/" + actorUid)) {
       return json_({ ok: false, error: "管理者権限を確認できませんでした。" });
     }
-    const product = read("products/" + memberUid + "/" + productId);
-    const label = product && product.prepaidPrintLabel;
-    const requestId = String(body.shipmentRequestId || "");
+    var product = read("products/" + memberUid + "/" + productId);
+    var label = product && product.prepaidPrintLabel;
+    var requestId = String(body.shipmentRequestId || "");
     if (!product || !requestId || product.shippingRequest !== "海外発送"
       || product.prepaidLabelDiscordRequestId !== requestId) {
       return json_({ ok: false, error: "選択後に発送依頼が変更されました。" });
     }
     if (mode === "finalize") {
-      if (!label || label.kind !== "print" || label.requestId !== requestId || label.sourceFileId !== body.expectedFileId
-        || label.fileId !== body.sortedFileId) return json_({ ok: false, error: "仕分け済みPDFの登録を確認できません。" });
-      const output = DriveApp.getFileById(label.fileId);
+      var hasFinalizedLabel = label && label.kind === "print" && label.requestId === requestId;
+      if (!hasFinalizedLabel || label.sourceFileId !== body.expectedFileId || label.fileId !== body.sortedFileId) {
+        return json_({ ok: false, error: "仕分け済みPDFの登録を確認できません。" });
+      }
+      var output = DriveApp.getFileById(label.fileId);
       if (output.isTrashed() || !fileHasLabelRoot_(output, [OKIRAKUBIN_SORTED_LABEL_FOLDER_ID])
         || output.getDescription() !== normalizeRequestId_("print_" + requestId)) {
         return json_({ ok: false, error: "仕分け済みPDFを確認できません。" });
       }
-      const source = DriveApp.getFileById(label.sourceFileId);
-      const metadata = parseStoredJson_(source.getDescription() || "");
-      if (metadata && metadata.requestId === normalizeRequestId_("source_" + requestId)
-        && fileHasLabelRoot_(source, [OKIRAKUBIN_TEMP_LABEL_FOLDER_ID]) && !metadata.expiresAt) {
-        metadata.expiresAt = Date.now() + 7 * 86400000;
-        source.setDescription(JSON.stringify(metadata));
+      var finalizedSource = DriveApp.getFileById(label.sourceFileId);
+      var finalizedMetadata = parseStoredJson_(finalizedSource.getDescription() || "");
+      if (finalizedMetadata && finalizedMetadata.requestId === normalizeRequestId_("source_" + requestId)
+        && fileHasLabelRoot_(finalizedSource, [OKIRAKUBIN_TEMP_LABEL_FOLDER_ID]) && !finalizedMetadata.expiresAt) {
+        finalizedMetadata.expiresAt = Date.now() + 7 * 86400000;
+        finalizedSource.setDescription(JSON.stringify(finalizedMetadata));
       }
       return json_({ ok: true });
     }
     if (mode !== "print") {
-      const sourceId = label && label.kind === "source" && label.requestId === requestId
-        ? label.fileId : (label && label.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
+      var sourceId = product.prepaidLabelBackupFileId;
+      if (label && label.requestId === requestId) {
+        if (label.kind === "source") {
+          sourceId = label.fileId;
+        } else if (label.sourceFileId) {
+          sourceId = label.sourceFileId;
+        }
+      }
       if (!validKey(String(sourceId || "")) || sourceId !== body.expectedFileId) {
         return json_({ ok: false, error: "元のPDFと発送依頼の紐づけを確認できません。" });
       }
-      const source = DriveApp.getFileById(sourceId);
-      const metadata = parseStoredJson_(source.getDescription() || "");
-      const validSourceRequest = ["source_" + requestId, "backup_" + requestId, requestId]
+      var source = DriveApp.getFileById(sourceId);
+      var metadata = parseStoredJson_(source.getDescription() || "");
+      var validSourceRequest = ["source_" + requestId, "backup_" + requestId, requestId]
         .map(normalizeRequestId_).includes(metadata && metadata.requestId);
       if (source.isTrashed() || source.getMimeType() !== "application/pdf" || !validSourceRequest
         || !fileHasLabelRoot_(source, [OKIRAKUBIN_TEMP_LABEL_FOLDER_ID])) {
@@ -639,9 +649,9 @@ function readPrintLabel_(body, mode = "print") {
       if (mode === "source") return json_({ ok: true, fileBase64: Utilities.base64Encode(source.getBlob().getBytes()),
         originalFileName: product.prepaidLabelFileName || metadata.originalFileName || source.getName(),
         registeredDate: Utilities.formatDate(new Date(metadata.savedAt || source.getDateCreated().getTime()), "Asia/Tokyo", "yyyy-MM-dd") });
-      const registeredDate = Utilities.formatDate(new Date(metadata.savedAt || source.getDateCreated().getTime()), "Asia/Tokyo", "yyyy-MM-dd");
-      const settings = read("memberSettings/" + memberUid) || {};
-      const memberFolder = [settings.managementNumber || memberUid, settings.adminDisplayName || settings.name || ""].filter(Boolean).join("_");
+      var registeredDate = Utilities.formatDate(new Date(metadata.savedAt || source.getDateCreated().getTime()), "Asia/Tokyo", "yyyy-MM-dd");
+      var settings = read("memberSettings/" + memberUid) || {};
+      var memberFolder = [settings.managementNumber || memberUid, settings.adminDisplayName || settings.name || ""].filter(Boolean).join("_");
       return savePrintLabel_({ fileName: body.fileName, fileBase64: body.fileBase64,
         memberFolder: memberFolder, registeredDate: registeredDate, requestId: "print_" + requestId },
         OKIRAKUBIN_SORTED_LABEL_FOLDER_ID);
@@ -650,7 +660,7 @@ function readPrintLabel_(body, mode = "print") {
       || !validKey(String(label.fileId || "")) || label.fileId !== body.expectedFileId) {
       return json_({ ok: false, error: "印刷用PDFが準備されていません。" });
     }
-    const file = DriveApp.getFileById(label.fileId);
+    var file = DriveApp.getFileById(label.fileId);
     if (file.isTrashed() || !fileHasLabelRoot_(file, [OKIRAKUBIN_PRINT_LABEL_FOLDER_ID, OKIRAKUBIN_SORTED_LABEL_FOLDER_ID])
       || file.getMimeType() !== "application/pdf" || file.getDescription() !== normalizeRequestId_("print_" + requestId)) {
       return json_({ ok: false, error: "発送依頼に対応する印刷用PDFを確認できませんでした。" });
@@ -662,9 +672,9 @@ function readPrintLabel_(body, mode = "print") {
 }
 
 function fileHasLabelRoot_(file, roots) {
-  let parents = file.getParents();
-  for (let depth = 0; depth < 3 && parents.hasNext(); depth++) {
-    const parent = parents.next();
+  var parents = file.getParents();
+  for (var depth = 0; depth < 3 && parents.hasNext(); depth++) {
+    var parent = parents.next();
     if (roots.includes(parent.getId())) return true;
     parents = parent.getParents();
   }
@@ -672,33 +682,33 @@ function fileHasLabelRoot_(file, roots) {
 }
 
 function saveSourceLabel_(body) {
-  const requestId = normalizeRequestId_(body.requestId || "");
-  const fileName = String(body.fileName || "");
-  const bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
+  var requestId = normalizeRequestId_(body.requestId || "");
+  var fileName = String(body.fileName || "");
+  var bytes = Utilities.base64Decode(String(body.fileBase64 || ""));
   if (!/^source_drive_overseas_label_[a-f0-9]{64}$/.test(requestId) || !/\.pdf$/i.test(fileName)
     || bytes.slice(0, 5).join(",") !== "37,80,68,70,45") {
     return json_({ ok: false, error: "元のラベルPDFの保存情報が不足しています。" });
   }
-  const saved = saveTemporaryLabelFile_(sanitizeName_(fileName), "application/pdf", bytes, requestId, true);
+  var saved = saveTemporaryLabelFile_(sanitizeName_(fileName), "application/pdf", bytes, requestId, true);
   return json_(Object.assign({ ok: true }, saved));
 }
 
 function getOrCreatePrintLabelFolder_(parent, name) {
-  const matches = parent.getFoldersByName(name);
+  var matches = parent.getFoldersByName(name);
   return matches.hasNext() ? matches.next() : parent.createFolder(name);
 }
 
 function handleBackupTemporaryLabel_(body) {
-  const fileBase64 = String(body.fileBase64 || "").trim();
-  const fileName = sanitizeName_(body.fileName || "label.png") || "label.png";
-  const mimeType = String(body.mimeType || "image/png").trim();
-  const requestId = normalizeRequestId_(body.requestId || "");
+  var fileBase64 = String(body.fileBase64 || "").trim();
+  var fileName = sanitizeName_(body.fileName || "label.png") || "label.png";
+  var mimeType = String(body.mimeType || "image/png").trim();
+  var requestId = normalizeRequestId_(body.requestId || "");
 
   if (!fileBase64) {
     return json_({ ok: false, error: "Backup attachment file is empty." });
   }
 
-  const backup = saveTemporaryLabelFile_(
+  var backup = saveTemporaryLabelFile_(
     fileName,
     mimeType,
     Utilities.base64Decode(fileBase64),
@@ -707,8 +717,9 @@ function handleBackupTemporaryLabel_(body) {
   return json_(Object.assign({ ok: true, requestId: requestId }, backup));
 }
 
-function saveTemporaryLabelFile_(fileName, mimeType, bytes, requestId, keepForSorting = false) {
-  const lock = LockService.getScriptLock();
+function saveTemporaryLabelFile_(fileName, mimeType, bytes, requestId, keepForSorting) {
+  if (typeof keepForSorting === "undefined") keepForSorting = false;
+  var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     return saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, keepForSorting);
@@ -718,15 +729,15 @@ function saveTemporaryLabelFile_(fileName, mimeType, bytes, requestId, keepForSo
 }
 
 function saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, keepForSorting) {
-  const root = DriveApp.getFolderById(OKIRAKUBIN_TEMP_LABEL_FOLDER_ID);
+  var root = DriveApp.getFolderById(OKIRAKUBIN_TEMP_LABEL_FOLDER_ID);
   rememberTemporaryLabelFolder_(root.getId());
 
-  const safeRequestId = normalizeRequestId_(requestId || "") || String(Date.now());
-  const propertyKey = "OKIRAKUBIN_TEMP_LABEL_" + safeRequestId;
-  const existing = parseStoredJson_(PropertiesService.getScriptProperties().getProperty(propertyKey) || "");
+  var safeRequestId = normalizeRequestId_(requestId || "") || String(Date.now());
+  var propertyKey = "OKIRAKUBIN_TEMP_LABEL_" + safeRequestId;
+  var existing = parseStoredJson_(PropertiesService.getScriptProperties().getProperty(propertyKey) || "");
   if (existing && existing.fileId) {
     try {
-      const existingFile = DriveApp.getFileById(existing.fileId);
+      var existingFile = DriveApp.getFileById(existing.fileId);
       if (!existingFile.isTrashed() && (!keepForSorting ||
         (existingFile.getMimeType() === "application/pdf" && existingFile.getSize() === bytes.length))) return existing;
     } catch (error) {
@@ -734,20 +745,20 @@ function saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, kee
     }
   }
 
-  const savedAt = keepForSorting && Number(existing && existing.savedAt) > 0 ? Number(existing.savedAt) : Date.now();
-  const expiresAt = keepForSorting ? 0 : savedAt + (7 * 24 * 60 * 60 * 1000);
-  const date = Utilities.formatDate(new Date(savedAt), "Asia/Tokyo", "yyyy-MM-dd");
+  var savedAt = keepForSorting && Number(existing && existing.savedAt) > 0 ? Number(existing.savedAt) : Date.now();
+  var expiresAt = keepForSorting ? 0 : savedAt + (7 * 24 * 60 * 60 * 1000);
+  var date = Utilities.formatDate(new Date(savedAt), "Asia/Tokyo", "yyyy-MM-dd");
   if (keepForSorting) {
-    PropertiesService.getScriptProperties().setProperty(propertyKey, JSON.stringify({ savedAt, registeredDate: date }));
+    PropertiesService.getScriptProperties().setProperty(propertyKey, JSON.stringify({ savedAt: savedAt, registeredDate: date }));
   }
-  const tempFolder = getOrCreatePrintLabelFolder_(root, date);
+  var tempFolder = getOrCreatePrintLabelFolder_(root, date);
   rememberTemporaryLabelFolder_(tempFolder.getId());
-  const storedName = keepForSorting ? safeRequestId + "_" + fileName
+  var storedName = keepForSorting ? safeRequestId + "_" + fileName
     : Utilities.formatDate(new Date(savedAt), okirakubinTimezone_(), "yyyyMMdd_HHmmss")
       + "_" + safeRequestId.slice(0, 48) + "_" + fileName;
-  const blob = Utilities.newBlob(bytes, mimeType, storedName);
-  const matches = keepForSorting ? tempFolder.getFilesByName(storedName) : null;
-  const file = matches && matches.hasNext() ? matches.next() : tempFolder.createFile(blob);
+  var blob = Utilities.newBlob(bytes, mimeType, storedName);
+  var matches = keepForSorting ? tempFolder.getFilesByName(storedName) : null;
+  var file = matches && matches.hasNext() ? matches.next() : tempFolder.createFile(blob);
   if (file.isTrashed() || file.getSize() !== bytes.length) throw new Error("一時保管PDFの保存を確認できませんでした。");
   file.setDescription(JSON.stringify({
     type: "okirakubin-temporary-shipping-label",
@@ -757,7 +768,7 @@ function saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, kee
     expiresAt: expiresAt
   }));
 
-  const result = {
+  var result = {
     fileId: file.getId(),
     fileUrl: file.getUrl(),
     savedAt: savedAt,
@@ -770,10 +781,10 @@ function saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, kee
 
 function rememberTemporaryLabelFolder_(folderId) {
   if (!folderId) return;
-  const props = PropertiesService.getScriptProperties();
-  const key = "OKIRAKUBIN_TEMP_LABEL_FOLDER_IDS";
-  const stored = parseStoredJson_(props.getProperty(key) || "[]");
-  const ids = Array.isArray(stored) ? stored.filter(Boolean) : [];
+  var props = PropertiesService.getScriptProperties();
+  var key = "OKIRAKUBIN_TEMP_LABEL_FOLDER_IDS";
+  var stored = parseStoredJson_(props.getProperty(key) || "[]");
+  var ids = Array.isArray(stored) ? stored.filter(Boolean) : [];
   if (!ids.includes(folderId)) ids.push(folderId);
   props.setProperty(key, JSON.stringify(ids));
 }
@@ -1362,13 +1373,13 @@ function runOkirakubinScheduledDiscordNotifications_(source) {
     }));
     return result;
   } catch (error) {
-    const result = {
+    const failureResult = {
       ok: false,
       source: source,
       date: okirakubinTodayString_(),
       error: error && error.message ? error.message : String(error)
     };
-    rememberOkirakubinScheduledDiscordResult_(result);
+    rememberOkirakubinScheduledDiscordResult_(failureResult);
     throw error;
   } finally {
     lock.releaseLock();
