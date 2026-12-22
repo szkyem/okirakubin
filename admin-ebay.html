@@ -2151,7 +2151,12 @@
       if (shippingKey(product.shippingRequest) !== "international" || (!allowPrepared && currentPrintLabel(product))) return null;
       const label = product.prepaidPrintLabel;
       const requestId = product.prepaidLabelDiscordRequestId;
-      const fileId = label?.kind === "source" && label.requestId === requestId ? label.fileId : (label?.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
+      if (!requestId) return null;
+      let fileId = product.prepaidLabelBackupFileId;
+      if (label && label.requestId === requestId) {
+        if (label.kind === "source") fileId = label.fileId;
+        else if (label.sourceFileId) fileId = label.sourceFileId;
+      }
       return requestId && /^[A-Za-z0-9_-]+$/.test(fileId || "") ? { requestId, fileId } : null;
     }
 
