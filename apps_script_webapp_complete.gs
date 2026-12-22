@@ -606,7 +606,7 @@ function readPrintLabel_(body, mode = "print") {
       return json_({ ok: false, error: "選択後に発送依頼が変更されました。" });
     }
     if (mode === "finalize") {
-      if (label?.kind !== "print" || label.requestId !== requestId || label.sourceFileId !== body.expectedFileId
+      if (!label || label.kind !== "print" || label.requestId !== requestId || label.sourceFileId !== body.expectedFileId
         || label.fileId !== body.sortedFileId) return json_({ ok: false, error: "仕分け済みPDFの登録を確認できません。" });
       const output = DriveApp.getFileById(label.fileId);
       if (output.isTrashed() || !fileHasLabelRoot_(output, [OKIRAKUBIN_SORTED_LABEL_FOLDER_ID])
@@ -623,15 +623,15 @@ function readPrintLabel_(body, mode = "print") {
       return json_({ ok: true });
     }
     if (mode !== "print") {
-      const sourceId = label?.kind === "source" && label.requestId === requestId
-        ? label.fileId : (label?.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
+      const sourceId = label && label.kind === "source" && label.requestId === requestId
+        ? label.fileId : (label && label.requestId === requestId && label.sourceFileId) || product.prepaidLabelBackupFileId;
       if (!validKey(String(sourceId || "")) || sourceId !== body.expectedFileId) {
         return json_({ ok: false, error: "元のPDFと発送依頼の紐づけを確認できません。" });
       }
       const source = DriveApp.getFileById(sourceId);
       const metadata = parseStoredJson_(source.getDescription() || "");
       const validSourceRequest = ["source_" + requestId, "backup_" + requestId, requestId]
-        .map(normalizeRequestId_).includes(metadata?.requestId);
+        .map(normalizeRequestId_).includes(metadata && metadata.requestId);
       if (source.isTrashed() || source.getMimeType() !== "application/pdf" || !validSourceRequest
         || !fileHasLabelRoot_(source, [OKIRAKUBIN_TEMP_LABEL_FOLDER_ID])) {
         return json_({ ok: false, error: "発送依頼に対応する一時保管PDFを確認できません。" });
@@ -734,7 +734,7 @@ function saveTemporaryLabelFileLocked_(fileName, mimeType, bytes, requestId, kee
     }
   }
 
-  const savedAt = keepForSorting && Number(existing?.savedAt) > 0 ? Number(existing.savedAt) : Date.now();
+  const savedAt = keepForSorting && Number(existing && existing.savedAt) > 0 ? Number(existing.savedAt) : Date.now();
   const expiresAt = keepForSorting ? 0 : savedAt + (7 * 24 * 60 * 60 * 1000);
   const date = Utilities.formatDate(new Date(savedAt), "Asia/Tokyo", "yyyy-MM-dd");
   if (keepForSorting) {
@@ -1644,7 +1644,7 @@ function collectOkirakubinOverseasLabelRequests_(productsByMember, since, until)
     Object.values(pair[1] || {}).forEach(function(product) {
       const label = product && product.prepaidPrintLabel;
       const requestedAt = Number(product && product.shippingRequestedAt);
-      if (product?.shippingRequest !== "海外発送" || label?.delivery !== "drive" || !label.fileId
+      if (!product || product.shippingRequest !== "海外発送" || !label || label.delivery !== "drive" || !label.fileId
         || !label.requestId || label.requestId !== product.prepaidLabelDiscordRequestId
         || !(requestedAt >= since && requestedAt < until)) return;
       const key = JSON.stringify([uid, label.requestId]);
