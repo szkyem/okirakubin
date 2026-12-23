@@ -73,6 +73,7 @@
         <div id="warehouseQr"></div>
         <h3>QR管理札の一括印刷</h3>
         <div class="inline-actions">
+          <label>印刷用紙 <select id="warehouseQrPaper"><option value="A4">A4横（5列×2行・10個）</option><option value="B5">B5横（4列×2行・8個）</option></select></label>
           <button id="warehouseQrSelectAll" type="button">全選択</button>
           <button id="warehouseQrPrintSelected" class="primary-btn" type="button" disabled>選択分のQRを印刷</button>
           <span id="warehouseQrSelectedCount" aria-live="polite">0件選択</span>
@@ -594,6 +595,11 @@
     const qrList = document.getElementById("warehouseQrList");
     const qrSelectAll = document.getElementById("warehouseQrSelectAll");
     const qrPrintSelected = document.getElementById("warehouseQrPrintSelected");
+    const qrPaper = document.getElementById("warehouseQrPaper");
+    const qrPaperLayouts = {
+      A4: { width: 297, height: 210, columns: 5, rows: 2, cardHeight: 90 },
+      B5: { width: 257, height: 182, columns: 4, rows: 2, cardHeight: 76 }
+    };
     const qrBatchStatus = document.getElementById("warehouseQrBatchStatus");
     let qrBatchEntries = [];
     let qrBatchPrinting = false;
@@ -609,6 +615,7 @@
       document.getElementById("warehouseQrSelectedCount").textContent = `${count}件選択`;
       qrPrintSelected.disabled = qrBatchPrinting || !count;
       qrSelectAll.disabled = qrBatchPrinting || !qrBatchEntries.length;
+      qrPaper.disabled = qrBatchPrinting;
       qrSelectAll.textContent = count && count === qrBatchEntries.length ? "全解除" : "全選択";
     }
 
@@ -657,6 +664,9 @@
     qrPrintSelected.addEventListener("click", async () => {
       const entries = selectedWarehouseQrEntries();
       if (!entries.length || qrBatchPrinting) return;
+      const paper = qrPaper.value;
+      const layout = qrPaperLayouts[paper] || qrPaperLayouts.A4;
+      const perPage = layout.columns * layout.rows;
       const page = window.open("", "_blank", "width=850,height=750");
       if (!page) {
         qrBatchStatus.textContent = "印刷画面を開けませんでした。ポップアップを許可して再試行してください。";
@@ -674,33 +684,47 @@
         const { default: createQr } = await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
         if (currentUser !== user || !user || page.closed) throw new Error("印刷を開始できませんでした。再試行してください。");
         const style = page.document.createElement("style");
-        style.textContent = `@page { size: A4 portrait; margin: 10mm; }
+        style.textContent = `@page { size: ${layout.width}mm ${layout.height}mm; margin: 8mm; }
+          * { box-sizing: border-box; }
           body { margin: 0; color: black; font-family: system-ui, sans-serif; }
-          .qr-sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4mm; }
-          .qr-card { break-inside: avoid; page-break-inside: avoid; border: 1px solid #aaa; padding: 4mm; min-width: 0; }
-          .qr-card img { display: block; width: 42mm; height: 42mm; max-width: 100%; }
+          .qr-sheet { display: grid; grid-template-columns: repeat(${layout.columns}, minmax(0, 1fr)); grid-template-rows: repeat(${layout.rows}, ${layout.cardHeight}mm); gap: 3mm; width: ${layout.width - 16}mm; break-inside: avoid; page-break-inside: avoid; }
+          .qr-sheet + .qr-sheet { break-before: page; page-break-before: always; }
+          .qr-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2mm; border: 1px solid #aaa; padding: 2mm; min-width: 0; min-height: 0; break-inside: avoid; page-break-inside: avoid; }
+          .qr-card .qr-caption { margin: 0 !important; text-align: center; overflow-wrap: anywhere; }
+          .qr-card .qr-service { font-size: 9pt !important; }
+          .qr-card .qr-member { font-size: 13pt !important; }
+          .qr-card .qr-box { font-size: 18pt !important; }
+          .qr-card img { display: block; flex: 0 0 auto; width: 34mm; height: 34mm; max-width: 100%; }
           @media print { .qr-card { border-color: #bbb; } }`;
         page.document.head.append(style);
-        const sheet = page.document.createElement("div");
-        sheet.className = "qr-sheet";
-        const images = entries.map((entry) => {
+        const sheets = [];
+        const images = entries.map((entry, index) => {
+          if (index % perPage === 0) {
+            const sheet = page.document.createElement("div");
+            sheet.className = "qr-sheet";
+            sheets.push(sheet);
+          }
           const { image, caption } = createWarehouseQrLabel(createQr, entry);
+          caption.classList.add("qr-caption");
+          caption.firstElementChild.classList.add("qr-service");
+          if (entry.memberName) caption.children[1].classList.add("qr-member");
+          caption.lastElementChild.classList.add("qr-box");
           const card = page.document.createElement("div");
           card.className = "qr-card";
           const copy = page.document.createElement("img");
           copy.alt = image.alt;
           card.append(caption, copy);
-          sheet.append(card);
+          sheets[sheets.length - 1].append(card);
           return new Promise((resolve, reject) => {
             copy.onload = resolve;
             copy.onerror = () => reject(new Error(`${entry.title}のQR画像を作成できませんでした。`));
             copy.src = image.src;
           });
         });
-        page.document.body.replaceChildren(sheet);
+        page.document.body.replaceChildren(...sheets);
         await Promise.all(images);
         if (page.closed) throw new Error("印刷画面が閉じられました。");
-        qrBatchStatus.textContent = `${entries.length}件のQR管理札を印刷できます。`;
+        qrBatchStatus.textContent = `${paper}横：${entries.length}件、${sheets.length}ページのQR管理札を印刷できます。`;
         page.focus();
         page.print();
       } catch (error) {
