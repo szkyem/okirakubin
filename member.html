@@ -578,10 +578,10 @@ textarea{min-height:62px;resize:vertical}
       </div>
 
       <div id="internationalPickupSection" class="form-group full" style="display:none;">
-        <label for="internationalPickupDate">集荷予定日 <span class="required">必須</span></label>
+        <label for="internationalPickupDate">集荷予定日 <span id="internationalPickupRequired" class="required">必須</span></label>
         <input id="internationalPickupDate" type="date">
-        <small id="internationalCutoffHelp"></small>
-        <small style="display:block">国際エアパケットの場合、選択する日付は発送予定日です。国内発送と同様、原則として月・水・金曜日に発送します。</small>
+        <small id="internationalCutoffHelp" style="font-weight:700"></small>
+        <small style="display:block;font-weight:700">国際エアパケットの場合、国内発送と同様、原則として月・水・金曜日に発送します。</small>
       </div>
 
       <div class="shipping-destination-section">
@@ -1755,19 +1755,21 @@ clearOriginBtn.addEventListener("click", () => {
 
 returnMethodSelect.addEventListener("change", updateShippingFormVisibility);
 internationalMethodSelect.addEventListener("change", updateShippingFormVisibility);
+document.getElementById("internationalCarrierSelect").addEventListener("change", updateShippingFormVisibility);
 
 function currentDriveLabelSelection() {
   if (shippingRequestType.value !== "海外発送" || internationalMethodSelect.value !== "label") return null;
   return {
     file: document.getElementById("prepaidLabelFile").files[0],
-    date: internationalPickupDate.value,
+    carrier: document.getElementById("internationalCarrierSelect").value,
+    date: internationalPickupDate.disabled ? "" : internationalPickupDate.value,
     uid: dataUid(),
     ids: JSON.stringify([...selectedProductIds].sort())
   };
 }
 
 function sameDriveLabelSelection(a, b) {
-  return Boolean(a && b && a.file === b.file && a.date === b.date && a.uid === b.uid && a.ids === b.ids);
+  return Boolean(a && b && a.file === b.file && a.carrier === b.carrier && a.date === b.date && a.uid === b.uid && a.ids === b.ids);
 }
 
 function refreshDriveLabelUpload() {
@@ -1779,7 +1781,7 @@ function refreshDriveLabelUpload() {
   if (!sameDriveLabelSelection(preparedDriveLabel?.selection, selection)) preparedDriveLabel = null;
   section.style.display = selection ? "" : "none";
   status.hidden = !selection;
-  upload.disabled = !selection?.file || !selection.date || isDriveLabelUploading || isShippingRequestSubmitting || Boolean(preparedDriveLabel) || isMemberWriteLocked();
+  upload.disabled = !selection?.file || !["dhl", "fedex", "air"].includes(selection.carrier) || (selection.carrier !== "air" && !selection.date) || isDriveLabelUploading || isShippingRequestSubmitting || Boolean(preparedDriveLabel) || isMemberWriteLocked();
   submit.disabled = isShippingRequestSubmitting || isDriveLabelUploading || isMemberWriteLocked() || Boolean(selection && !preparedDriveLabel);
   status.classList.toggle("ready", Boolean(preparedDriveLabel) && !isDriveLabelUploading);
   if (!isDriveLabelUploading) status.textContent = preparedDriveLabel
@@ -1789,13 +1791,13 @@ function refreshDriveLabelUpload() {
 
 document.getElementById("driveLabelUploadBtn").addEventListener("click", async () => {
   const selection = currentDriveLabelSelection();
-  if (isDriveLabelUploading || !selection?.file || !selection.date || !ensureWritableAction("PDFアップロード")) return;
+  if (isDriveLabelUploading || !selection?.file || !["dhl", "fedex", "air"].includes(selection.carrier) || (selection.carrier !== "air" && !selection.date) || !ensureWritableAction("PDFアップロード")) return;
   if (!/\.pdf$/i.test(selection.file.name)) {
     document.getElementById("driveLabelUploadStatus").textContent = "PDFファイルを選択してください。";
     return;
   }
   const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
-  if (selection.date < cutoff.earliest || isShippingClosedDay(selection.date)) {
+  if (selection.carrier !== "air" && (selection.date < cutoff.earliest || isShippingClosedDay(selection.date))) {
     document.getElementById("driveLabelUploadStatus").textContent = "選択可能な集荷・発送予定日を指定してください。";
     return;
   }
@@ -1867,7 +1869,7 @@ shippingForm.addEventListener("submit", async (event) => {
     showShippingError("海外発送方法を選択してください。");
     return;
   }
-  const pickupScheduledDate = isInternationalRequest ? internationalPickupDate.value : "";
+  const pickupScheduledDate = isInternationalRequest && internationalCarrier !== "air" ? internationalPickupDate.value : "";
   if (pickupScheduledDate) {
     const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
     internationalPickupDate.min = cutoff.earliest;
@@ -1882,7 +1884,7 @@ shippingForm.addEventListener("submit", async (event) => {
       return;
     }
   }
-  if (isInternationalRequest && !pickupScheduledDate) {
+  if (isInternationalRequest && internationalCarrier !== "air" && !pickupScheduledDate) {
     showShippingError("集荷予定日を入力してください。");
     internationalPickupDate.focus();
     return;
@@ -3363,10 +3365,16 @@ function updateShippingFormVisibility() {
   const internationalPickupSection = document.getElementById("internationalPickupSection");
   if (internationalPickupSection) internationalPickupSection.style.display = isInternationalRequest ? "" : "none";
   if (internationalPickupDate) {
-    internationalPickupDate.required = isInternationalRequest;
+    const isAirPacket = isInternationalRequest && document.getElementById("internationalCarrierSelect").value === "air";
+    internationalPickupDate.required = isInternationalRequest && !isAirPacket;
+    internationalPickupDate.disabled = isAirPacket;
+    internationalPickupDate.style.backgroundColor = isAirPacket ? "#e5e7eb" : "";
+    internationalPickupDate.style.color = isAirPacket ? "#6b7280" : "";
+    if (isAirPacket) internationalPickupDate.value = "";
     const cutoff = internationalShippingWindow(companyInfoCache.internationalShippingCutoff);
-    internationalPickupDate.min = isInternationalRequest ? cutoff.earliest : "";
-    document.getElementById("internationalCutoffHelp").textContent = `土日・祝日を除く平日を選択してください。翌日をご希望の場合は前日の ${cutoff.time}（日本時間）より前に依頼してください。`;
+    internationalPickupDate.min = isInternationalRequest && !isAirPacket ? cutoff.earliest : "";
+    document.getElementById("internationalPickupRequired").style.display = isAirPacket ? "none" : "";
+    document.getElementById("internationalCutoffHelp").textContent = isAirPacket ? "集荷予定日の指定は不要です。" : `土日・祝日を除く平日を選択してください。翌日をご希望の場合は前日の ${cutoff.time}（日本時間）より前に依頼してください。`;
   }
   const yuPacketPreferenceSection = document.getElementById("yuPacketPreferenceSection");
   if (yuPacketPreferenceSection) yuPacketPreferenceSection.style.display = isDomesticRequest ? "" : "none";
