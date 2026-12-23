@@ -1345,10 +1345,12 @@
         <h3>ゆうパックCSV照合</h3>
         <div class="ocr-actions">
           <label>発送予定日 <input id="yupackCsvDate" type="date" required></label>
-          <label class="ocr-file">CSVファイルを選択<input id="yupackCsvFile" type="file" accept=".csv,text/csv" /></label>
+          <button id="yupackCsvFolder" class="secondary-btn" type="button">CSV保存先を設定</button>
+          <label class="ocr-file">個別CSV選択<input id="yupackCsvFile" type="file" accept=".csv,text/csv" /></label>
           <button id="yupackCsvMatch" class="primary-btn" type="button">CSVを照合</button>
         </div>
         <p class="form-note">A～E列（お問い合わせ番号・発送予定日・郵便番号・住所・氏名）。対象日の発送待ちタブを開き、作業日を仕分け済みにしてから照合してください。</p>
+        <div id="yupackCsvFolderStatus" class="form-note" aria-live="polite">保存先を確認中…</div>
         <div id="yupackCsvResult" class="ocr-result" role="status"></div>
         <hr>
 
@@ -1732,6 +1734,7 @@
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
     import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=3";
+    import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile } from "./yupack-csv-folder.js?v=1";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -3953,17 +3956,47 @@
     const yupackCsvFile = document.getElementById("yupackCsvFile");
     const yupackCsvMatch = document.getElementById("yupackCsvMatch");
     const yupackCsvResult = document.getElementById("yupackCsvResult");
+    const yupackCsvFolder = document.getElementById("yupackCsvFolder");
+    const yupackCsvFolderStatus = document.getElementById("yupackCsvFolderStatus");
+    yupackCsvFolder.disabled = !supportsCsvFolder();
+    let csvFolderHandle = null;
+    const csvFolderReady = loadCsvFolder().then((handle) => {
+      if (csvFolderHandle) return;
+      csvFolderHandle = handle;
+      yupackCsvFolderStatus.textContent = handle ? `保存先：${handle.name}（最新CSVを使用）` : supportsCsvFolder()
+        ? "初回のみ、CSV保存先フォルダを設定してください。" : "このブラウザでは個別CSV選択をご利用ください。";
+    }).catch(() => {
+      if (!csvFolderHandle) yupackCsvFolderStatus.textContent = "保存先を読み込めませんでした。再設定してください。";
+    });
+    yupackCsvFolder.addEventListener("click", async () => {
+      yupackCsvFolder.disabled = true;
+      yupackCsvMatch.disabled = true;
+      try {
+        csvFolderHandle = await chooseCsvFolder();
+        yupackCsvFile.value = "";
+        yupackCsvFolderStatus.textContent = `保存先：${csvFolderHandle.name}（最新CSVを使用）`;
+      } catch (error) {
+        if (error.name !== "AbortError") yupackCsvResult.textContent = error.message || "保存先の設定に失敗しました。";
+      } finally {
+        yupackCsvFolder.disabled = false;
+        yupackCsvMatch.disabled = false;
+      }
+    });
     yupackCsvDate.value = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format();
     yupackCsvMatch.addEventListener("click", async () => {
-      const file = yupackCsvFile.files[0];
+      const selectedFile = yupackCsvFile.files[0];
       const date = yupackCsvDate.value;
-      if (!file || !date) {
-        yupackCsvResult.textContent = "発送予定日とCSVファイルを選択してください。";
+      if (!date) {
+        yupackCsvResult.textContent = "発送予定日を選択してください。";
         return;
       }
       yupackCsvMatch.disabled = true;
+      yupackCsvFolder.disabled = true;
       yupackCsvResult.textContent = "CSV照合中…";
       try {
+        await csvFolderReady;
+        const file = selectedFile || await latestCsvFile(csvFolderHandle);
+        yupackCsvResult.textContent = `${file.name} を照合中…`;
         const { parseYupackCsv, matchYupackCsv } = await import("./yupack-csv.js?v=1");
         const records = parseYupackCsv(await file.arrayBuffer());
         const shipments = buildShippingBatchUnits().filter((unit) => {
@@ -3991,11 +4024,13 @@
           check.checked = true;
           count++;
         }
-        yupackCsvResult.innerHTML = `<strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
+        yupackCsvResult.innerHTML = `<div>${escapeHtml(file.name)}</div><strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
       } catch (error) {
         yupackCsvResult.textContent = error.message || "CSV照合に失敗しました。";
       } finally {
+        if (selectedFile) yupackCsvFile.value = "";
         yupackCsvMatch.disabled = false;
+        yupackCsvFolder.disabled = !supportsCsvFolder();
       }
     });
 
