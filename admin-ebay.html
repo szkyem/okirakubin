@@ -1467,6 +1467,16 @@
       <p class="form-note">今日発送する商品を選択し、送り状作成後に追跡番号を同じ画面で入力してください。同梱商品は1つの発送単位としてまとめて処理されます。</p>
       <div class="shipping-workspace">
       <aside class="ocr-panel" aria-label="ゆうパックOCR">
+        <h3>ゆうパックCSV照合</h3>
+        <div class="ocr-actions">
+          <label>発送予定日 <input id="yupackCsvDate" type="date" required></label>
+          <label class="ocr-file">CSVファイルを選択<input id="yupackCsvFile" type="file" accept=".csv,text/csv" /></label>
+          <button id="yupackCsvMatch" class="primary-btn" type="button">CSVを照合</button>
+        </div>
+        <p class="form-note">A～E列（お問い合わせ番号・発送予定日・郵便番号・住所・氏名）。対象日の発送待ちタブを開き、作業日を仕分け済みにしてから照合してください。</p>
+        <div id="yupackCsvResult" class="ocr-result" role="status"></div>
+        <hr>
+
         <div class="ocr-actions">
           <label class="ocr-file">
             スクショ画像を選択
@@ -4436,11 +4446,61 @@
         .replace(/[^\d]/g, "");
     }
 
+    const yupackCsvDate = document.getElementById("yupackCsvDate");
+    const yupackCsvFile = document.getElementById("yupackCsvFile");
+    const yupackCsvMatch = document.getElementById("yupackCsvMatch");
+    const yupackCsvResult = document.getElementById("yupackCsvResult");
+    yupackCsvDate.value = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format();
+    yupackCsvMatch.addEventListener("click", async () => {
+      const file = yupackCsvFile.files[0];
+      const date = yupackCsvDate.value;
+      if (!file || !date) {
+        yupackCsvResult.textContent = "発送予定日とCSVファイルを選択してください。";
+        return;
+      }
+      yupackCsvMatch.disabled = true;
+      yupackCsvResult.textContent = "CSV照合中…";
+      try {
+        const { parseYupackCsv, matchYupackCsv } = await import("./yupack-csv.js?v=1");
+        const records = parseYupackCsv(await file.arrayBuffer());
+        const shipments = buildShippingBatchUnits().filter((unit) => {
+          const kind = shippingKey(unit.parent.shippingRequest);
+          return kind === "domestic" || (kind === "return" && !["pickup", "label"].includes(unit.parent.returnMethod));
+        }).map((unit) => ({ id: unit.id, date: shippingSorting.workDate(unit), destination: unit.parent.shippingDestination }));
+        const { result, otherDates, invalidDates } = matchYupackCsv(records, date, shipments);
+        const visible = new Map(shippingBatchUnitsCache.map((unit, index) => [unit.id, index]));
+        let count = 0;
+        const failures = [];
+        for (const { record, shipment, issue } of result) {
+          if (issue) { failures.push(`${record.number || "番号なし"}：${issue}`); continue; }
+          const index = visible.get(shipment.id);
+          const tracking = index === undefined ? null : shippingBatchBody.querySelector(`[data-shipping-batch-tracking="${index}"]`);
+          const check = index === undefined ? null : shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`);
+          if (!tracking || !check || check.disabled || tracking.disabled) {
+            failures.push(`${record.number}：対象行を表示してから再照合してください`);
+            continue;
+          }
+          if (tracking.value.trim() && tracking.value.replace(/[^0-9]/g, "") !== record.number) {
+            failures.push(`${record.number}：既存の追跡番号と異なるため要確認`);
+            continue;
+          }
+          tracking.value = record.number;
+          check.checked = true;
+          count++;
+        }
+        yupackCsvResult.innerHTML = `<strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
+      } catch (error) {
+        yupackCsvResult.textContent = error.message || "CSV照合に失敗しました。";
+      } finally {
+        yupackCsvMatch.disabled = false;
+      }
+    });
+
     function normalizeTrackingNumber(value) {
       const digits = String(value || "")
         .normalize("NFKC")
         .replace(/[^\d]/g, "");
-      return digits.length === 12 ? "281736" + digits.slice(6) : digits;
+      return digits;
     }
 
     function normalizePersonName(value) {
