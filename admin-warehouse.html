@@ -26,6 +26,12 @@
     details.warehouse-panel { border-top: 1px solid #dae1ea; padding-top: 14px; }
     summary { cursor: pointer; font-weight: 700; }
     #warehouseCandidates { display: grid; gap: 6px; margin-top: 10px; }
+    #warehouseQrList { display: grid; gap: 8px; margin: 10px 0; }
+    .qr-location-group { border: 1px solid #dae1ea; border-radius: 6px; padding: 10px; }
+    .qr-location-group strong { display: block; margin-bottom: 6px; }
+    .qr-location-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    .qr-location-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .qr-location-options input { width: 18px; height: 18px; }
   </style>
 </head>
 <body>
@@ -65,6 +71,14 @@
         <p>上で保管先を選択して、管理札を表示・印刷できます。</p>
         <button id="warehouseQrButton" class="secondary-btn" type="button">QR管理札を表示</button>
         <div id="warehouseQr"></div>
+        <h3>QR管理札の一括印刷</h3>
+        <div class="inline-actions">
+          <button id="warehouseQrSelectAll" type="button">全選択</button>
+          <button id="warehouseQrPrintSelected" class="primary-btn" type="button" disabled>選択分のQRを印刷</button>
+          <span id="warehouseQrSelectedCount" aria-live="polite">0件選択</span>
+        </div>
+        <p id="warehouseQrBatchStatus" role="status"></p>
+        <div id="warehouseQrList"></div>
       </details>
       <details class="warehouse-panel">
         <summary>新しい箱を追加</summary>
@@ -306,6 +320,7 @@
       // A shared location can be viewed before choosing the owner of the product to add.
       showProductForm(Boolean((boxId || shared) && warehouseShelf.value));
       renderWarehouse();
+      renderWarehouseQrList();
       if ((boxId || shared) && !warehouseShelf.value) warehouseMessage.textContent = "QRの保管場所が見つかりません。";
     }
 
@@ -494,6 +509,7 @@
         warehouseNumber.value = "";
         showProductForm(false);
         renderWarehouse();
+        renderWarehouseQrList();
         boxStatus.textContent = `${memberLabel(member)} に「${name}」を追加しました。`;
       } catch (error) {
         boxStatus.textContent = error.message || "箱を追加できませんでした。";
@@ -526,6 +542,176 @@
       }
     });
 
+    function createWarehouseQrLabel(createQr, { shelf, owner, shared, name, memberName, title, service }) {
+      const url = new URL("admin-warehouse.html", location.href);
+      url.searchParams.set("service", service);
+      if (shared) url.searchParams.set("shelf", shelf);
+      else {
+        url.searchParams.set("member", owner);
+        url.searchParams.set("box", shelf);
+      }
+      const qr = createQr(0, "M");
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+      const code = service === "camera" ? "c" : "e";
+      if (shared || (uuid.test(shelf) && warehouseMembers.filter((entry) =>
+        eligibleWarehouseMember(entry) && Object.hasOwn(entry[warehouseBoxesField()] || {}, shelf)).length === 1)) {
+        const token = shared ? shelf.slice(1) : btoa(shelf.replace(/-/g, "").match(/../g)
+          .map((pair) => String.fromCharCode(parseInt(pair, 16))).join(""))
+          .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        const shortUrl = new URL("q.html", location.href);
+        shortUrl.hash = code + token;
+        qr.addData(shortUrl.href);
+      } else {
+        qr.addData(url.href);
+      }
+      qr.make();
+      const image = new Image();
+      image.alt = `${title}のQRコード`;
+      const moduleSize = 5;
+      const quietZone = moduleSize * 4;
+      const markup = qr.createSvgTag({ cellSize: moduleSize, margin: quietZone, scalable: true });
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+      image.style.cssText = "display:block;width:160px;max-width:100%;height:auto;";
+      const caption = document.createElement("div");
+      caption.style.cssText = "width:100%;margin:12px 0;font-family:system-ui,sans-serif;overflow-wrap:anywhere;";
+      const serviceLabel = document.createElement("div");
+      serviceLabel.textContent = warehouseServiceTitle() + "発送代行";
+      serviceLabel.style.cssText = "font-size:14px;font-weight:500;";
+      caption.append(serviceLabel);
+      if (memberName) {
+        const memberLabel = document.createElement("div");
+        memberLabel.textContent = memberName;
+        memberLabel.style.cssText = "font-size:28px;font-weight:700;line-height:1.25;";
+        caption.append(memberLabel);
+      }
+      const boxLabel = document.createElement("div");
+      boxLabel.textContent = name;
+      boxLabel.style.cssText = "font-size:40px;font-weight:800;line-height:1.2;";
+      caption.append(boxLabel);
+      return { image, caption };
+    }
+
+    const qrList = document.getElementById("warehouseQrList");
+    const qrSelectAll = document.getElementById("warehouseQrSelectAll");
+    const qrPrintSelected = document.getElementById("warehouseQrPrintSelected");
+    const qrBatchStatus = document.getElementById("warehouseQrBatchStatus");
+    let qrBatchEntries = [];
+    let qrBatchPrinting = false;
+    const qrKey = (entry) => JSON.stringify([entry.owner, entry.shelf]);
+
+    function selectedWarehouseQrEntries() {
+      const checked = new Set(Array.from(qrList.querySelectorAll("input:checked"), (input) => input.value));
+      return qrBatchEntries.filter((entry) => checked.has(qrKey(entry)));
+    }
+
+    function updateWarehouseQrSelection() {
+      const count = selectedWarehouseQrEntries().length;
+      document.getElementById("warehouseQrSelectedCount").textContent = `${count}件選択`;
+      qrPrintSelected.disabled = qrBatchPrinting || !count;
+      qrSelectAll.disabled = qrBatchPrinting || !qrBatchEntries.length;
+      qrSelectAll.textContent = count && count === qrBatchEntries.length ? "全解除" : "全選択";
+    }
+
+    function renderWarehouseQrList() {
+      const selected = new Set(selectedWarehouseQrEntries().map(qrKey));
+      qrBatchEntries = [];
+      qrList.replaceChildren();
+      const addGroup = (member, locations) => {
+        if (!locations.length) return;
+        const group = document.createElement("div");
+        group.className = "qr-location-group";
+        const heading = document.createElement("strong");
+        const memberName = member ? memberLabel(member) : "";
+        heading.textContent = memberName || "共用保管場所";
+        const options = document.createElement("div");
+        options.className = "qr-location-options";
+        for (const [shelf, name] of locations) {
+          const entry = { shelf, name, owner: member?.uid || "", shared: !member, memberName,
+            title: `${warehouseServiceTitle()}・${memberName ? memberName + "・" : ""}${name}`, service: warehouseService };
+          qrBatchEntries.push(entry);
+          const label = document.createElement("label");
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.value = qrKey(entry);
+          input.checked = selected.has(input.value);
+          input.setAttribute("aria-label", entry.title);
+          label.append(input, document.createTextNode(name));
+          options.append(label);
+        }
+        group.append(heading, options);
+        qrList.append(group);
+      };
+      addGroup(null, sharedLocations.map((name) => [name, name]));
+      for (const member of warehouseMembers.filter(eligibleWarehouseMember)) {
+        addGroup(member, Object.entries(member[warehouseBoxesField()] || {}).filter(([, box]) => box?.name).map(([id, box]) => [id, box.name]));
+      }
+      updateWarehouseQrSelection();
+    }
+
+    qrList.addEventListener("change", updateWarehouseQrSelection);
+    qrSelectAll.addEventListener("click", () => {
+      const allSelected = selectedWarehouseQrEntries().length === qrBatchEntries.length;
+      qrList.querySelectorAll("input").forEach((input) => { input.checked = !allSelected; });
+      updateWarehouseQrSelection();
+    });
+    qrPrintSelected.addEventListener("click", async () => {
+      const entries = selectedWarehouseQrEntries();
+      if (!entries.length || qrBatchPrinting) return;
+      const page = window.open("", "_blank", "width=850,height=750");
+      if (!page) {
+        qrBatchStatus.textContent = "印刷画面を開けませんでした。ポップアップを許可して再試行してください。";
+        return;
+      }
+      const user = currentUser;
+      qrBatchPrinting = true;
+      updateWarehouseQrSelection();
+      qrBatchStatus.textContent = `${entries.length}件のQRを作成中…`;
+      page.document.title = "保管場所QR管理札";
+      page.document.body.textContent = "QR管理札を作成中…";
+      try {
+        await Promise.all([...new Set(entries.filter((entry) => !entry.shared).map((entry) => entry.owner))]
+          .map((owner) => verifyWarehouseMember(owner, warehouseService)));
+        const { default: createQr } = await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
+        if (currentUser !== user || !user || page.closed) throw new Error("印刷を開始できませんでした。再試行してください。");
+        const style = page.document.createElement("style");
+        style.textContent = `@page { size: A4 portrait; margin: 10mm; }
+          body { margin: 0; color: black; font-family: system-ui, sans-serif; }
+          .qr-sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4mm; }
+          .qr-card { break-inside: avoid; page-break-inside: avoid; border: 1px solid #aaa; padding: 4mm; min-width: 0; }
+          .qr-card img { display: block; width: 42mm; height: 42mm; max-width: 100%; }
+          @media print { .qr-card { border-color: #bbb; } }`;
+        page.document.head.append(style);
+        const sheet = page.document.createElement("div");
+        sheet.className = "qr-sheet";
+        const images = entries.map((entry) => {
+          const { image, caption } = createWarehouseQrLabel(createQr, entry);
+          const card = page.document.createElement("div");
+          card.className = "qr-card";
+          const copy = page.document.createElement("img");
+          copy.alt = image.alt;
+          card.append(caption, copy);
+          sheet.append(card);
+          return new Promise((resolve, reject) => {
+            copy.onload = resolve;
+            copy.onerror = () => reject(new Error(`${entry.title}のQR画像を作成できませんでした。`));
+            copy.src = image.src;
+          });
+        });
+        page.document.body.replaceChildren(sheet);
+        await Promise.all(images);
+        if (page.closed) throw new Error("印刷画面が閉じられました。");
+        qrBatchStatus.textContent = `${entries.length}件のQR管理札を印刷できます。`;
+        page.focus();
+        page.print();
+      } catch (error) {
+        if (!page.closed) page.close();
+        qrBatchStatus.textContent = error.message || "QRの一括印刷に失敗しました。";
+      } finally {
+        qrBatchPrinting = false;
+        updateWarehouseQrSelection();
+      }
+    });
+
     qrButton.addEventListener("click", showWarehouseQr);
     async function showWarehouseQr() {
       const shelf = warehouseShelf.value;
@@ -545,55 +731,11 @@
         if (!shared) await verifyWarehouseMember(owner, service);
         const { default: createQr } = await import("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm");
         if (shelf !== warehouseShelf.value || owner !== warehouseMember.value) return;
-        const url = new URL("admin-warehouse.html", location.href);
-        url.searchParams.set("service", service);
-        if (shared) url.searchParams.set("shelf", shelf);
-        else {
-          url.searchParams.set("member", owner);
-          url.searchParams.set("box", shelf);
-        }
-        const qr = createQr(0, "M");
-        const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-        const code = service === "camera" ? "c" : "e";
-        if (shared || (uuid.test(shelf) && warehouseMembers.filter((entry) =>
-          eligibleWarehouseMember(entry) && Object.hasOwn(entry[warehouseBoxesField()] || {}, shelf)).length === 1)) {
-          const token = shared ? shelf.slice(1) : btoa(shelf.replace(/-/g, "").match(/../g)
-            .map((pair) => String.fromCharCode(parseInt(pair, 16))).join(""))
-            .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-          const shortUrl = new URL("q.html", location.href);
-          shortUrl.hash = code + token;
-          qr.addData(shortUrl.href);
-        } else {
-          qr.addData(url.href);
-        }
-        qr.make();
-        const image = new Image();
-        image.alt = `${title}のQRコード`;
-        const moduleSize = 5;
-        const quietZone = moduleSize * 4;
-        const markup = qr.createSvgTag({ cellSize: moduleSize, margin: quietZone, scalable: true });
-        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
-        image.style.cssText = "display:block;width:160px;max-width:100%;height:auto;";
+        const { image, caption } = createWarehouseQrLabel(createQr, { shelf, owner, shared, name, memberName, title, service });
         const download = document.createElement("a");
         download.href = image.src;
         download.download = `${title}.svg`;
         download.textContent = "QR画像を保存";
-        const caption = document.createElement("div");
-        caption.style.cssText = "width:100%;margin:12px 0;font-family:system-ui,sans-serif;overflow-wrap:anywhere;";
-        const serviceLabel = document.createElement("div");
-        serviceLabel.textContent = warehouseServiceTitle() + "発送代行";
-        serviceLabel.style.cssText = "font-size:14px;font-weight:500;";
-        caption.append(serviceLabel);
-        if (memberName) {
-          const memberLabel = document.createElement("div");
-          memberLabel.textContent = memberName;
-          memberLabel.style.cssText = "font-size:28px;font-weight:700;line-height:1.25;";
-          caption.append(memberLabel);
-        }
-        const boxLabel = document.createElement("div");
-        boxLabel.textContent = name;
-        boxLabel.style.cssText = "font-size:40px;font-weight:800;line-height:1.2;";
-        caption.append(boxLabel);
         const print = document.createElement("button");
         print.type = "button";
         print.className = "secondary-btn";
@@ -644,6 +786,10 @@
       section.hidden = true;
       warehouseNumber.value = "";
       warehouseQr.replaceChildren();
+      qrList.replaceChildren();
+      qrBatchEntries = [];
+      qrBatchStatus.textContent = "";
+      updateWarehouseQrSelection();
       warehouseMessage.textContent = "";
       currentUser = null;
       warehouseMembers = [];
