@@ -3600,8 +3600,8 @@
     function adminFieldStageOptions(product) {
       const current = currentProductStage(product);
       const allowed = {
-        registered: ["registered", "adjusting"],
-        adjusting: ["registered", "adjusting"],
+        registered: ["registered", "adjusting", "stored"],
+        adjusting: ["registered", "adjusting", "stored"],
         repacking: ["adjusting", "repacking"],
         stored: ["stored", "repacking"],
         shipping_ready: ["shipping_ready", "repacking"]
@@ -6102,7 +6102,7 @@
                 return `<option value="${value}" ${currentStage === value ? "selected" : ""}>${label}</option>`;
               }).join("")}
             </select>
-            <span class="form-note">商品確認中の商品は、確認後に梱包依頼へ進めます。再梱包作業中は会員様がサイズ調整・再梱包を選択した場合のみ使用します。</span>
+            <span class="form-note">商品確認後は「梱包依頼」または「保管中」を選択できます。保管中へ変更する場合は確認日を入力してください。再梱包作業中は会員様がサイズ調整・再梱包を選択した場合のみ使用します。</span>
           </label>
 
           <div class="full info-box ${optionComment ? "highlight" : ""}">
