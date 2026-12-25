@@ -1785,7 +1785,7 @@ function refreshDriveLabelUpload() {
   submit.disabled = isShippingRequestSubmitting || isDriveLabelUploading || isMemberWriteLocked() || Boolean(selection && !preparedDriveLabel);
   status.classList.toggle("ready", Boolean(preparedDriveLabel) && !isDriveLabelUploading);
   if (!isDriveLabelUploading) status.textContent = preparedDriveLabel
-    ? "Driveへのアップロードが完了しました。発送依頼を作成できます。"
+    ? `Driveへのアップロードが完了しました。発送依頼を作成できます。${selection?.carrier === "air" ? (preparedDriveLabel.label.airPacketTrackingNumber ? ` お問い合わせ番号：${preparedDriveLabel.label.airPacketTrackingNumber}` : " お問い合わせ番号は管理者が確認します。") : ""}`
     : "PDFのアップロードが必要です。海外発送ラベルをGoogle Driveへアップロードしてください。完了後、発送依頼を作成できます。";
 }
 
@@ -1815,6 +1815,22 @@ document.getElementById("driveLabelUploadBtn").addEventListener("click", async (
       numberings: products.map((product) => product.numbering || "").filter(Boolean).join(" / "),
       scheduledDate: selection.date
     });
+    if (selection.carrier === "air") {
+      try {
+        const { extractAirTrackingFromPdf, airTrackingNumbers } = await import("./air-packet-receipt.js?v=1");
+        let number = await extractAirTrackingFromPdf(selection.file).catch(() => "");
+        if (!number) {
+          const ocr = await callGasJson("ocrTrackingScreenshot", {
+            fileName: selection.file.name, mimeType: "application/pdf", imageBase64: await fileToBase64(selection.file)
+          }, { maxAttempts: 1, timeoutMs: 35000 });
+          const numbers = airTrackingNumbers(ocr?.text || "");
+          if (ocr?.ok && numbers.length === 1) number = numbers[0];
+        }
+        if (number) label.airPacketTrackingNumber = number;
+      } catch (error) {
+        console.warn("国際エアパケットの番号は管理者側で確認します。", error);
+      }
+    }
     if (sameDriveLabelSelection(selection, currentDriveLabelSelection())) preparedDriveLabel = { selection, label };
   } catch (exception) {
     error = exception?.message || "Driveへのアップロードに失敗しました。";

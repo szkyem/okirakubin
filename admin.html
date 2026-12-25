@@ -1353,6 +1353,17 @@
         <div id="yupackCsvFolderStatus" class="form-note" aria-live="polite">保存先を確認中…</div>
         <div id="yupackCsvResult" class="ocr-result" role="status"></div>
         <hr>
+        <h3>国際エアパケット領収書照合</h3>
+        <div class="ocr-actions">
+          <label>発送日 <input id="airReceiptDate" type="date"></label>
+          <label class="ocr-file">領収書の写真<input id="airReceiptFile" type="file" accept="image/*"></label>
+          <button id="airReceiptOcr" class="secondary-btn" type="button">OCR読取</button>
+          <button id="airReceiptMatch" class="primary-btn" type="button">領収書を照合</button>
+        </div>
+        <textarea id="airReceiptText" class="ocr-textarea" placeholder="領収書のOCR結果（必要に応じて修正）"></textarea>
+        <p class="form-note">お問い合わせ番号・単価・通数・合計・非課税計を確認し、送料立替金を課税対象外で登録します。</p>
+        <div id="airReceiptResult" class="ocr-result" role="status"></div>
+        <hr>
 
         <div class="ocr-actions">
           <label class="ocr-file">
@@ -1735,6 +1746,7 @@
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
     import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=3";
     import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile } from "./yupack-csv-folder.js?v=1";
+    import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, airPacketAdjustment } from "./air-packet-receipt.js?v=1";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -2026,6 +2038,7 @@
             }
             const label = { requestId: source.requestId, sourceFileId: source.fileId, fileId: saved.fileId,
               fileUrl: saved.fileUrl, registeredDate: saved.registeredDate || raw.registeredDate, delivery: "drive", kind: "print" };
+            if (unit.parent.prepaidPrintLabel?.airPacketTrackingNumber) label.airPacketTrackingNumber = unit.parent.prepaidPrintLabel.airPacketTrackingNumber;
             const updates = {};
             for (const product of unit.products) {
               const path = `products/${unit.member.uid}/${product.id}`;
@@ -2248,6 +2261,8 @@
     let priceTableCache = {};
     let discordNotificationQueueCache = {};
     let shippingBatchUnitsCache = [];
+    const airReceiptMatches = new Map();
+    let verifiedAirReceipt = null;
     let yupackOcrRecordsCache = [];
     let selectedMemberUid = null;
     let detailView = "registered";
@@ -3359,12 +3374,12 @@
         const product = unit.parent;
         const member = unit.member;
         const status = isShippedStatus(product.shippingStatus) ? product.shippingStatus : "shipped";
-        const size = product.shippingSize || "";
+        const size = isAirPacket(product) ? AIR_PACKET_SIZE : product.shippingSize || "";
         const calculatedPrice = autoShippingPriceFor(product, size, status, member);
         const price = shippingKey(product.shippingRequest) === "prepaidLabel"
           ? String(PREPAID_LABEL_WORK_FEE)
           : status === "cash_on_delivery" ? "0" : hasValue(calculatedPrice) ? calculatedPrice : product.shippingPrice || "";
-        const trackingNumber = product.trackingNumber || product.trackingNo || product.shippingTrackingNumber || product.shippingTrackingNo || "";
+        const trackingNumber = product.trackingNumber || product.trackingNo || product.shippingTrackingNumber || product.shippingTrackingNo || (isAirPacket(product) ? (airReceiptMatches.get(unit.id)?.number || product.prepaidPrintLabel?.airPacketTrackingNumber) : "") || "";
         const bundleText = unit.products.length > 1 ? `<div class="member-meta">同梱 ${escapeHtml(unit.products.length)}点</div>` : "";
 
         return `
@@ -3407,7 +3422,7 @@
                 ${shippingSizeOptions(size)}
               </select>
             </td>
-            <td><input data-shipping-batch-price="${index}" type="number" min="0" value="${escapeAttr(hasValue(price) ? price : "")}" /></td>
+            <td><input data-shipping-batch-price="${index}" type="number" min="0" value="${escapeAttr(hasValue(price) ? price : "")}" />${isAirPacket(product) ? `<div class="member-meta" data-air-receipt-amount="${index}">送料立替金：${airReceiptMatches.has(unit.id) ? `${yen(airReceiptMatches.get(unit.id).amount)}円` : "領収書照合待ち"}</div>` : ""}</td>
             <td><input data-shipping-batch-tracking="${index}" value="${escapeAttr(trackingNumber)}" placeholder="${isOverseasShippingSize(size) ? "任意（海外発送）" : "追跡番号（必須）"}" /></td>
           </tr>
         `;
@@ -4037,6 +4052,187 @@
       }
     });
 
+    const airReceiptDate = document.getElementById("airReceiptDate");
+    const airReceiptFile = document.getElementById("airReceiptFile");
+    const airReceiptText = document.getElementById("airReceiptText");
+    const airReceiptResult = document.getElementById("airReceiptResult");
+    const airReceiptOcr = document.getElementById("airReceiptOcr");
+    const airReceiptMatch = document.getElementById("airReceiptMatch");
+    airReceiptDate.value = todayString();
+    airReceiptDate.max = todayString();
+
+    function resetAirReceipt() {
+      verifiedAirReceipt = null;
+      airReceiptMatches.clear();
+      shippingBatchBody.querySelectorAll("[data-air-receipt-amount]").forEach((cell) => { cell.textContent = "送料立替金：領収書照合待ち"; });
+    }
+    [airReceiptText, airReceiptFile, airReceiptDate].forEach((element) => element.addEventListener("input", () => {
+      resetAirReceipt();
+      airReceiptResult.textContent = "領収書を照合してください。";
+    }));
+
+    airReceiptOcr.addEventListener("click", async () => {
+      const file = airReceiptFile.files[0];
+      if (!file) { airReceiptResult.textContent = "領収書の写真を選択してください。"; return; }
+      resetAirReceipt();
+      airReceiptOcr.disabled = airReceiptMatch.disabled = true;
+      airReceiptResult.textContent = "領収書を読み取り中…";
+      try {
+        const response = await requestYupackOcr(await fileToDataUrl(file), file);
+        if (airReceiptFile.files[0] !== file) throw new Error("領収書が変更されました。再度読み取ってください。");
+        airReceiptText.value = response.text || "";
+        airReceiptResult.textContent = "OCR読取完了。領収書を照合してください。";
+      } catch (error) {
+        airReceiptResult.textContent = error.message || "領収書の読み取りに失敗しました。";
+      } finally { airReceiptOcr.disabled = airReceiptMatch.disabled = false; }
+    });
+
+    function knownAirTracking(product) {
+      const label = product.prepaidPrintLabel;
+      if (label?.requestId !== product.prepaidLabelDiscordRequestId) return "";
+      return normalizeAirTracking(label?.airPacketTrackingNumber);
+    }
+
+    function allAirReceiptProducts() {
+      const records = new Map();
+      for (const member of [...membersCache, ...inactiveMembersCache]) {
+        for (const product of [...(member.products || []), ...(member.ebayProducts || []), ...(member.warehouseProducts || [])]) {
+          records.set(`${member.uid}/${product.id}`, { member, product });
+        }
+      }
+      return [...records.values()];
+    }
+
+    async function readAirTrackingFromSavedLabel(unit) {
+      const product = unit.parent;
+      const known = knownAirTracking(product);
+      if (known) return known;
+      const source = sourcePrintLabel(product, true);
+      const printed = currentPrintLabel(product);
+      const options = [source && { action: "readSourceLabel", label: source }, printed && { action: "readPrintLabel", label: printed }].filter(Boolean);
+      if (!options.length || !currentUser) return "";
+      const idToken = await currentUser.getIdToken();
+      for (const { action, label } of options) {
+        try {
+          const result = await callGasJson(action, { actorUid: currentUser.uid, idToken, memberUid: unit.uid,
+            productId: product.id, shipmentRequestId: label.requestId, expectedFileId: label.fileId }, { maxAttempts: 1, signal: AbortSignal.timeout(35000) });
+          if (!result?.ok || !result.fileBase64) continue;
+          const bytes = Uint8Array.from(atob(result.fileBase64), (char) => char.charCodeAt(0));
+          const number = await extractAirTrackingFromPdf(new File([bytes], "label.pdf", { type: "application/pdf" }));
+          if (number) return number;
+        } catch (error) { console.warn("PDFから番号を取得できませんでした。", error); }
+      }
+      return "";
+    }
+
+    airReceiptMatch.addEventListener("click", async () => {
+      resetAirReceipt();
+      const date = airReceiptDate.value;
+      if (!date || date > todayString()) { airReceiptResult.textContent = "発送日を確認してください。"; return; }
+      const text = airReceiptText.value;
+      airReceiptOcr.disabled = airReceiptMatch.disabled = true;
+      try {
+        const receipt = parseAirPacketReceipt(text);
+        const units = buildShippingBatchUnits().filter((unit) => isAirPacket(unit.parent));
+        const visible = new Map(shippingBatchUnitsCache.map((unit, index) => [unit.id, index]));
+        const identities = new Map();
+        const missing = [];
+        for (const unit of units) {
+          const index = visible.get(unit.id);
+          let number = knownAirTracking(unit.parent);
+          const input = index === undefined ? null : shippingBatchBody.querySelector(`[data-shipping-batch-tracking="${index}"]`);
+          const typed = normalizeAirTracking(input?.value || "");
+          if (!number && index !== undefined) {
+            airReceiptResult.textContent = `ラベルのお問い合わせ番号を確認中：${unit.displayNumberings}`;
+            number = await readAirTrackingFromSavedLabel(unit);
+          }
+          if (!number && index !== undefined) number = typed;
+          if (!number) { if (index !== undefined) missing.push(unit.displayNumberings); continue; }
+          if (!identities.has(number)) identities.set(number, []);
+          identities.get(number).push({ unit, index });
+        }
+        if (text !== airReceiptText.value || date !== airReceiptDate.value) throw new Error("領収書が変更されました。再照合してください。");
+        const currentProducts = new Set(units.flatMap((unit) => unit.products.map((product) => `${unit.uid}/${product.id}`)));
+        const outsideGroups = new Set();
+        for (const { member, product } of allAirReceiptProducts()) {
+          if (currentProducts.has(`${member.uid}/${product.id}`) || !isAirPacket(product) || product.shippingRequest !== "海外発送") continue;
+          const adjustment = product.billingAdjustments?.[AIR_PACKET_ADJUSTMENT_ID];
+          const number = isShippedStatus(product.shippingStatus) ? normalizeAirTracking(adjustment?.airPacketTracking) : knownAirTracking(product);
+          if (!number) continue;
+          const group = JSON.stringify([member.uid, product.serviceType || "camera", product.shipmentGroupId || product.id, number]);
+          if (outsideGroups.has(group)) continue;
+          outsideGroups.add(group);
+          if (!identities.has(number)) identities.set(number, []);
+          identities.get(number).push({ outside: true, adjustment, member, product });
+        }
+        const lines = [], unresolved = [];
+        let covered = 0;
+        for (const [number, amount] of receipt.entries) {
+          const candidates = identities.get(number) || [];
+          if (candidates.length !== 1) { unresolved.push(`${number}：${candidates.length ? "複数商品に一致" : "対象商品が見つかりません"}`); continue; }
+          const candidate = candidates[0];
+          if (candidate.outside) {
+            if (candidate.adjustment && (candidate.adjustment.amount !== amount || candidate.adjustment.taxable !== false || candidate.adjustment.shippedDate !== date)) {
+              unresolved.push(`${number}：登録済み立替金と領収書の金額・日付が異なります`); continue;
+            }
+            covered++;
+            lines.push(`${candidate.member.name}：${number}　${yen(amount)}円（${candidate.adjustment ? "立替金登録済み" : "別サービス・対象画面で確認"}）`);
+            continue;
+          }
+          const { unit, index } = candidate;
+          if (index === undefined || shippingBatchUnitsCache[index]?.id !== unit.id) { covered++; lines.push(`${number}：${yen(amount)}円（別の仕分けタブで確認）`); continue; }
+          const tracking = shippingBatchBody.querySelector(`[data-shipping-batch-tracking="${index}"]`);
+          const check = shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`);
+          if (!tracking || !check || check.disabled || tracking.disabled || (tracking.value.trim() && tracking.value !== "-" && normalizeAirTracking(tracking.value) !== number)) {
+            unresolved.push(`${number}：追跡番号欄または対象行を確認してください`); continue;
+          }
+          const size = shippingBatchBody.querySelector(`[data-shipping-batch-size="${index}"]`);
+          if (size) { size.value = AIR_PACKET_SIZE; updateShippingBatchPrice(index); }
+          tracking.value = number;
+          check.checked = true;
+          airReceiptMatches.set(unit.id, { number, amount, date, requestId: unit.parent.prepaidLabelDiscordRequestId || "" });
+          covered++;
+          const cell = shippingBatchBody.querySelector(`[data-air-receipt-amount="${index}"]`);
+          if (cell) cell.textContent = `送料立替金：${yen(amount)}円`;
+          lines.push(`${unit.member.name}／${unit.displayNumberings}：${number}　${yen(amount)}円`);
+        }
+        if (covered === receipt.count) verifiedAirReceipt = { ...receipt, date };
+        else resetAirReceipt();
+        const matchedTotal = [...airReceiptMatches.values()].reduce((sum, item) => sum + item.amount, 0);
+        airReceiptResult.innerHTML = `<strong>領収書合計：${escapeHtml(receipt.count)}通・${yen(receipt.total)}円</strong><div>商品照合：${covered} / ${receipt.count}通（${verifiedAirReceipt ? "一致確認済み" : "未一致のため発送完了不可"}）</div><div>表示中の商品：${airReceiptMatches.size}件・${yen(matchedTotal)}円</div>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${unresolved.length || missing.length ? `<details open><summary>未照合・要確認</summary>${unresolved.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${missing.length ? `<div>ラベル番号未取得：${escapeHtml(missing.join("、"))}。元PDFを確認して追跡番号欄に入力してください。</div>` : ""}</details>` : ""}`;
+      } catch (error) {
+        resetAirReceipt();
+        airReceiptResult.textContent = error.message || "領収書照合に失敗しました。";
+      } finally { airReceiptOcr.disabled = airReceiptMatch.disabled = false; }
+    });
+
+    async function verifiedAirAdjustment(unit, trackingNumber, status, size, now) {
+      const number = normalizeAirTracking(trackingNumber);
+      const match = airReceiptMatches.get(unit.id);
+      const receipt = verifiedAirReceipt;
+      if (status !== "shipped" || size !== AIR_PACKET_SIZE || !number || !match || !verifiedAirReceipt || match.number !== number || match.date !== verifiedAirReceipt.date || match.requestId !== (unit.parent.prepaidLabelDiscordRequestId || "")) {
+        throw new Error(`${unit.displayNumberings}：国際エアパケットの領収書照合と送料立替金の確認が必要です。`);
+      }
+      if (!ensureInvoiceMonthUnlocked(match.date.slice(0, 7), "送料立替金の登録", unit.uid)) throw new Error("対象月の請求書がロックされています。");
+      const freshProducts = await Promise.all(unit.products.map(async (product) => (await get(ref(db, `products/${unit.uid}/${product.id}`))).val()));
+      if (freshProducts.some((fresh, index) => !fresh || isShippedStatus(fresh.shippingStatus) || fresh.prepaidLabelDiscordRequestId !== unit.products[index].prepaidLabelDiscordRequestId || fresh.shippingRequest !== unit.products[index].shippingRequest)) throw new Error("発送依頼が変更されています。再読み込みしてください。");
+      const fresh = freshProducts[0];
+      const known = knownAirTracking(fresh);
+      if (known && known !== number) throw new Error("最新の商品ラベルのお問い合わせ番号と一致しません。");
+      const adjustments = fresh.billingAdjustments || {};
+      if (freshProducts.some((product, index) => Object.entries(product.billingAdjustments || {}).some(([id, entry]) =>
+        (id === AIR_PACKET_ADJUSTMENT_ID && index !== 0) || (id !== AIR_PACKET_ADJUSTMENT_ID && String(entry.title || "").includes("立替") && entry.targetMonth === match.date.slice(0, 7) && Number(entry.amount) === match.amount)))) {
+        throw new Error(`${unit.displayNumberings}：同額の立替金がすでに登録されています。二重請求を避けるため調整内容を確認してください。`);
+      }
+      const duplicate = allAirReceiptProducts().some(({ member, product }) =>
+        !(member.uid === unit.uid && product.id === unit.parent.id) && product.billingAdjustments?.[AIR_PACKET_ADJUSTMENT_ID]?.airPacketTracking === number);
+      if (duplicate) throw new Error(`${number}：すでに別の商品に送料立替金が登録されています。`);
+      const previous = adjustments[AIR_PACKET_ADJUSTMENT_ID];
+      if (previous && previous.airPacketTracking !== number) throw new Error("既存の国際エアパケット立替金と番号が異なります。");
+      if (receipt !== verifiedAirReceipt) throw new Error("領収書が変更されました。再照合してください。");
+      return airPacketAdjustment(number, match.amount, match.date, receipt, now, currentUser, previous);
+    }
+
     function normalizeTrackingNumber(value) {
       const digits = String(value || "")
         .normalize("NFKC")
@@ -4069,14 +4265,25 @@
       const updates = {};
       const notificationTargets = [];
 
+      const receiptAtStart = verifiedAirReceipt;
+      const selections = selected.map(({ unit, index }) => {
+        const status = document.querySelector(`[data-shipping-batch-status="${index}"]`)?.value || "shipped";
+        const shippingSize = document.querySelector(`[data-shipping-batch-size="${index}"]`)?.value || "";
+        const shippingPrice = shippingKey(unit.parent.shippingRequest) === "prepaidLabel"
+          ? String(PREPAID_LABEL_WORK_FEE)
+          : status === "cash_on_delivery" ? "0" : document.querySelector(`[data-shipping-batch-price="${index}"]`)?.value.trim() || "";
+        const trackingNumber = document.querySelector(`[data-shipping-batch-tracking="${index}"]`)?.value.trim() || "";
+        return { unit, status, shippingSize, shippingPrice, trackingNumber };
+      });
       try {
-        for (const { unit, index } of selected) {
-          const status = document.querySelector(`[data-shipping-batch-status="${index}"]`)?.value || "shipped";
-          const shippingSize = document.querySelector(`[data-shipping-batch-size="${index}"]`)?.value || "";
-          const shippingPrice = shippingKey(unit.parent.shippingRequest) === "prepaidLabel"
-            ? String(PREPAID_LABEL_WORK_FEE)
-            : status === "cash_on_delivery" ? "0" : document.querySelector(`[data-shipping-batch-price="${index}"]`)?.value.trim() || "";
-          const trackingNumber = document.querySelector(`[data-shipping-batch-tracking="${index}"]`)?.value.trim() || "";
+        for (const { unit, status, shippingSize, shippingPrice, trackingNumber } of selections) {
+          const isAir = isAirPacket(unit.parent, shippingSize);
+          const postageAdjustment = isAir ? await verifiedAirAdjustment(unit, trackingNumber, status, shippingSize, now) : null;
+          const unitShippedDate = postageAdjustment?.shippedDate || shippedDate;
+          const finalTrackingNumber = postageAdjustment?.airPacketTracking || trackingNumber;
+          if (postageAdjustment) {
+            updates[`products/${unit.uid}/${unit.parent.id}/billingAdjustments/${AIR_PACKET_ADJUSTMENT_ID}`] = postageAdjustment;
+          }
 
           if (status === "shipped" && !isOverseasShippingSize(shippingSize) && !trackingNumber) {
             throw new Error(`${unit.member.name || "-"} / ${unit.displayNames} の追跡番号を入力してください。`);
@@ -4086,12 +4293,12 @@
             const path = `products/${unit.uid}/${product.id}`;
             updates[`${path}/updatedAt`] = now;
             updates[`${path}/shippingStatus`] = status;
-            updates[`${path}/shippedDate`] = shippedDate;
+            updates[`${path}/shippedDate`] = unitShippedDate;
             updates[`${path}/shippingSize`] = shippingSize;
             updates[`${path}/shippingPrice`] = productIndex === 0 ? shippingPrice : "0";
-            updates[`${path}/trackingNumber`] = trackingNumber;
-            updates[`${path}/shippingTrackingNumber`] = trackingNumber;
-            updates[`${path}/shipmentGroupId`] = unit.groupKey.startsWith("single_") ? `${shippedDate}_${unit.uid}_${unit.parent.id}` : unit.groupKey.replace(/^group_/, "");
+            updates[`${path}/trackingNumber`] = finalTrackingNumber;
+            updates[`${path}/shippingTrackingNumber`] = finalTrackingNumber;
+            updates[`${path}/shipmentGroupId`] = unit.groupKey.startsWith("single_") ? `${unitShippedDate}_${unit.uid}_${unit.parent.id}` : unit.groupKey.replace(/^group_/, "");
             updates[`${path}/shipmentBatchProcessedAt`] = now;
             updates[`${path}/shipmentBatchProcessedBy`] = currentUser?.uid || "";
           });
@@ -4102,10 +4309,10 @@
             product: {
               ...unit.parent,
               shippingStatus: status,
-              shippedDate,
+              shippedDate: unitShippedDate,
               shippingSize,
               shippingPrice,
-              trackingNumber
+              trackingNumber: finalTrackingNumber
             }
           });
         }
@@ -4121,6 +4328,9 @@
           }));
         });
 
+        if (selections.some(({ unit, shippingSize }) => isAirPacket(unit.parent, shippingSize)) && receiptAtStart !== verifiedAirReceipt) {
+          throw new Error("領収書が変更されました。再照合してください。");
+        }
         await update(ref(db), updates);
 
         await loadAllData();
@@ -5645,6 +5855,7 @@
 
 
     async function deleteBillingAdjustment(uid, productId, adjustmentId) {
+      if (adjustmentId === AIR_PACKET_ADJUSTMENT_ID) { showError(appError, "領収書と紐づく国際エアパケットの立替金は削除できません。"); return; }
       const product = findProduct(uid, productId);
       if (!product || !adjustmentId) return;
       const adjustment = billingAdjustmentsForProduct(product).find((item) => item.id === adjustmentId);
@@ -5803,6 +6014,7 @@
         }
 
         if (activeEdit.type === "billingAdjustment") {
+          if (activeEdit.adjustmentId === AIR_PACKET_ADJUSTMENT_ID) throw new Error("領収書から登録した立替金は発送情報と紐づいています。税区分・金額は変更できません。");
           const adjustmentTargetMonth = getFormValue(formData, "targetMonth");
           if (!ensureInvoiceMonthUnlocked(adjustmentTargetMonth, "請求調整の保存")) return;
           const adjustmentId = activeEdit.adjustmentId || `adj_${now}_${Math.random().toString(36).slice(2, 8)}`;
@@ -5951,6 +6163,16 @@
             throw new Error("国内発送を発送完了にする場合は追跡番号を入力してください。");
           }
 
+          const airAdjustment = product?.billingAdjustments?.[AIR_PACKET_ADJUSTMENT_ID];
+          if (isAirPacket(product, shippingSize) && shouldNotifyShipped) {
+            throw new Error("国際エアパケットは発送待ち情報で領収書を照合してから発送完了にしてください。");
+          }
+          if (airAdjustment && (status !== "shipped" || normalizeAirTracking(trackingNumber) !== airAdjustment.airPacketTracking || shippingSize !== AIR_PACKET_SIZE)) {
+            throw new Error("国際エアパケットの領収書照合済み発送情報は、発送日・手数料のみ訂正できます。");
+          }
+          if (airAdjustment && (!ensureInvoiceMonthUnlocked(airAdjustment.targetMonth, "送料立替金の訂正", activeEdit.uid) || !ensureInvoiceMonthUnlocked(shippedDate.slice(0, 7), "送料立替金の訂正", activeEdit.uid))) {
+            throw new Error("対象月の請求書がロックされています。");
+          }
           const statusUpdates = {
             [`products/${activeEdit.uid}/${activeEdit.productId}/updatedAt`]: now,
             [`products/${activeEdit.uid}/${activeEdit.productId}/shippingStatus`]: status,
@@ -5960,6 +6182,13 @@
             [`products/${activeEdit.uid}/${activeEdit.productId}/trackingNumber`]: trackingNumber,
             [`products/${activeEdit.uid}/${activeEdit.productId}/shippingTrackingNumber`]: trackingNumber
           };
+
+          if (airAdjustment) {
+            statusUpdates[`products/${activeEdit.uid}/${activeEdit.productId}/billingAdjustments/${AIR_PACKET_ADJUSTMENT_ID}`] = {
+              ...airAdjustment, targetMonth: shippedDate.slice(0, 7), shippedDate, taxable: false,
+              note: `国際エアパケット送料 ${shippedDate} ${airAdjustment.airPacketTracking}`, updatedAt: now
+            };
+          }
 
           if (shouldNotifyShipped) {
             Object.assign(statusUpdates, buildDiscordNotificationUpdates({
