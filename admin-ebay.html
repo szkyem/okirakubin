@@ -1474,7 +1474,7 @@
           <label class="ocr-file">個別CSV選択<input id="yupackCsvFile" type="file" accept=".csv,text/csv" /></label>
           <button id="yupackCsvMatch" class="primary-btn" type="button">CSVを照合</button>
         </div>
-        <p class="form-note">A～E列（お問い合わせ番号・発送予定日・郵便番号・住所・氏名）。対象日の発送待ちタブを開き、作業日を仕分け済みにしてから照合してください。</p>
+        <p class="form-note">A～E列（お問い合わせ番号・発送予定日・郵便番号・住所・氏名）。対象日の発送待ちタブまたは未仕分けを開いて照合してください。未仕分けは宛先が一意に一致する商品のみ対象です。</p>
         <div id="yupackCsvFolderStatus" class="form-note" aria-live="polite">保存先を確認中…</div>
         <div id="yupackCsvResult" class="ocr-result" role="status"></div>
         <hr>
@@ -4494,7 +4494,7 @@
         await csvFolderReady;
         const file = selectedFile || await latestCsvFile(csvFolderHandle);
         yupackCsvResult.textContent = `${file.name} を照合中…`;
-        const { parseYupackCsv, matchYupackCsv } = await import("./yupack-csv.js?v=1");
+        const { parseYupackCsv, matchYupackCsv } = await import("./yupack-csv.js?v=2");
         const records = parseYupackCsv(await file.arrayBuffer());
         const shipments = buildShippingBatchUnits().filter((unit) => {
           const kind = shippingKey(unit.parent.shippingRequest);
@@ -4503,6 +4503,7 @@
         const { result, otherDates, invalidDates } = matchYupackCsv(records, date, shipments);
         const visible = new Map(shippingBatchUnitsCache.map((unit, index) => [unit.id, index]));
         let count = 0;
+        let unassignedCount = 0;
         const failures = [];
         for (const { record, shipment, issue } of result) {
           if (issue) { failures.push(`${record.number || "番号なし"}：${issue}`); continue; }
@@ -4520,8 +4521,9 @@
           tracking.value = record.number;
           check.checked = true;
           count++;
+          if (!shipment.date) unassignedCount++;
         }
-        yupackCsvResult.innerHTML = `<div>${escapeHtml(file.name)}</div><strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
+        yupackCsvResult.innerHTML = `<div>${escapeHtml(file.name)}</div><strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>お問い合わせ番号取得：${escapeHtml(result.filter(({ record }) => /^\d{12}$/.test(record.number)).length)}件${unassignedCount ? `（未仕分けから反映：${escapeHtml(unassignedCount)}件）` : ""}</div><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
       } catch (error) {
         yupackCsvResult.textContent = error.message || "CSV照合に失敗しました。";
       } finally {
