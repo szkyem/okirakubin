@@ -1934,9 +1934,9 @@ shippingForm.addEventListener("submit", async (event) => {
   }
 
   const deliveryDateInput = document.getElementById("deliveryDate");
-  deliveryDateInput.min = earliestDeliveryDate();
+  deliveryDateInput.min = earliestDeliveryDate(requestType);
   if (!isAddresslessRequest && deliveryDateInput.value && deliveryDateInput.value < deliveryDateInput.min) {
-    showShippingError("配達希望日は翌日以降を選択してください。");
+    showShippingError(requestType === "国内発送" ? `配達希望日は最短発送予定日（${deliveryDateInput.min}）以降を選択してください。` : "配達希望日は翌日以降を選択してください。");
     deliveryDateInput.focus();
     return;
   }
@@ -3362,7 +3362,7 @@ window.openShippingModal = function(type) {
   document.getElementById("internationalCarrierSelect").value = "";
   try {
     updateShippingFormVisibility();
-    document.getElementById("deliveryDate").min = earliestDeliveryDate();
+    document.getElementById("deliveryDate").min = earliestDeliveryDate(type);
     shippingModalBackdrop.classList.add("show");
   } catch (error) {
     console.error("発送依頼画面の表示に失敗しました。", error);
@@ -3372,6 +3372,12 @@ window.openShippingModal = function(type) {
 
 function refreshDomesticShippingNotice() {
   const type = shippingRequestType.value;
+  const deliveryDate = document.getElementById("deliveryDate");
+  const minimumDate = earliestDeliveryDate(type);
+  if (deliveryDate.min !== minimumDate) deliveryDate.min = minimumDate;
+  document.getElementById("deliveryDateHelp").textContent = type === "国内発送"
+    ? `空欄は「希望なし」です。ご希望がある場合のみ、最短発送予定日（${minimumDate}）以降を選択してください。`
+    : "空欄は「希望なし」です。ご希望がある場合のみ、カレンダーで翌日以降を選択してください。";
   const isAirPacket = type === "海外発送" && document.getElementById("internationalCarrierSelect").value === "air";
   const notice = document.getElementById("domesticShippingNotice");
   const visible = type === "国内発送" || isAirPacket;
@@ -5259,7 +5265,8 @@ function lineBreaks(value) {
   return escapeHtml(value || "").replace(/\n/g, "<br>");
 }
 
-function earliestDeliveryDate(now = Date.now()) {
+function earliestDeliveryDate(requestType, now = Date.now()) {
+  if (requestType === "国内発送") return domesticShippingWindow(companyInfoCache.internationalShippingCutoff, now).earliest;
   const japanTomorrow = new Date(now + (9 + 24) * 60 * 60 * 1000);
   return japanTomorrow.toISOString().slice(0, 10);
 }
