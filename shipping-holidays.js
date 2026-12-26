@@ -22,3 +22,21 @@ export function nextShippingBusinessDay(date) {
   }
   return next;
 }
+
+// Saturday is an intake day, but carriers only collect on non-holiday weekdays.
+function isIntakeClosedDay(date) {
+  return new Date(date + "T00:00:00Z").getUTCDay() === 0 || publicHolidays.has(date);
+}
+
+function followingDate(date) {
+  return new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
+}
+
+export function internationalShippingWindow(configuredTime, now = Date.now()) {
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(configuredTime || "") ? configuredTime : "17:00";
+  const japanNow = new Date(now + 9 * 60 * 60 * 1000).toISOString();
+  let intakeDate = japanNow.slice(0, 10);
+  if (isIntakeClosedDay(intakeDate) || japanNow.slice(11, 16) >= time) intakeDate = followingDate(intakeDate);
+  while (isIntakeClosedDay(intakeDate)) intakeDate = followingDate(intakeDate);
+  return { time, earliest: nextShippingBusinessDay(followingDate(intakeDate)) };
+}
