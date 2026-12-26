@@ -584,6 +584,11 @@ textarea{min-height:62px;resize:vertical}
         <small style="display:block;font-weight:700">国際エアパケットの場合、国内発送と同様、原則として月・水・金曜日に発送します。</small>
       </div>
 
+      <div id="domesticShippingNotice" role="status" style="display:none;background:#fff8dd;border:1px solid #e9c95f;border-radius:8px;padding:12px;margin:8px 0;color:#513b08;">
+        <strong id="domesticShippingEstimate" style="display:block;font-size:16px;"></strong>
+        <small id="domesticShippingCutoffNote" style="display:block;margin-top:4px;"></small>
+      </div>
+
       <div class="shipping-destination-section">
         <div class="modal-section-title">発送先住所</div>
 
@@ -698,7 +703,7 @@ textarea{min-height:62px;resize:vertical}
 </div>
 
 <script type="module">
-import { isShippingClosedDay, internationalShippingWindow } from "./shipping-holidays.js?v=2";
+import { isShippingClosedDay, internationalShippingWindow, domesticShippingWindow } from "./shipping-holidays.js?v=3";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth,
@@ -3365,7 +3370,27 @@ window.openShippingModal = function(type) {
   }
 };
 
+function refreshDomesticShippingNotice() {
+  const type = shippingRequestType.value;
+  const isAirPacket = type === "海外発送" && document.getElementById("internationalCarrierSelect").value === "air";
+  const notice = document.getElementById("domesticShippingNotice");
+  const visible = type === "国内発送" || isAirPacket;
+  notice.style.display = visible ? "" : "none";
+  if (!visible) return;
+  const { earliest, time } = domesticShippingWindow(companyInfoCache.internationalShippingCutoff);
+  const date = new Date(earliest + "T00:00:00Z");
+  const day = "日月火水木金土"[date.getUTCDay()];
+  document.getElementById("domesticShippingEstimate").textContent = `最短発送予定日：${date.getUTCMonth() + 1}月${date.getUTCDate()}日（${day}）`;
+  document.getElementById("domesticShippingCutoffNote").textContent = `原則月・水・金曜日に発送します。発送予定日の前営業日（土曜受付可、日曜・祝日は休業）${time}（日本時間）より前にご依頼ください。祝日は発送を行いません。`;
+}
+
+shippingForm.addEventListener("focusin", refreshDomesticShippingNotice);
+setInterval(() => {
+  if (shippingModalBackdrop.classList.contains("show")) refreshDomesticShippingNotice();
+}, 30000);
+
 function updateShippingFormVisibility() {
+  refreshDomesticShippingNotice();
   const type = shippingRequestType.value;
   const isPrepaidLabel = type === PREPAID_LABEL_REQUEST;
   const isReturnRequest = type === "返品依頼";

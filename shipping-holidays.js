@@ -40,3 +40,12 @@ export function internationalShippingWindow(configuredTime, now = Date.now()) {
   while (isIntakeClosedDay(intakeDate)) intakeDate = followingDate(intakeDate);
   return { time, earliest: nextShippingBusinessDay(followingDate(intakeDate)) };
 }
+
+export function domesticShippingWindow(configuredTime, now = Date.now()) {
+  const window = internationalShippingWindow(configuredTime, now);
+  let earliest = window.earliest;
+  while (isShippingClosedDay(earliest) || ![1, 3, 5].includes(new Date(earliest + "T00:00:00Z").getUTCDay())) {
+    earliest = followingDate(earliest);
+  }
+  return { time: window.time, earliest };
+}
