@@ -111,13 +111,9 @@ function partyFields(value, label, sender = false, numberings = []) {
   const addresses = splitAddress(combined, building, label);
   checkLength(name, 32, `${label}名称1`);
   const numbers = numberings.map(text).filter(Boolean);
-  const suffix = numbers.length ? `(${numbers.join(" / ")})` : "";
-  const fullName = name + suffix;
-  const name1 = encodeShiftJis(fullName).length <= 32 ? fullName
-    : encodeShiftJis(suffix).length <= 32 ? name : fit(fullName, 32);
-  const name2 = fullName.slice(name1.length);
+  const name2 = numbers.length ? `(${numbers.join(" / ")})` : "";
   checkLength(name2, 32, `${label}名称2`);
-  return [postal, ...addresses, name1, name2, phone];
+  return [postal, ...addresses, name, name2, phone];
 }
 export function buildYupackExportRow({ destination, origin, date, goods, numberings = [] }) {
   const dest = destination || {};
