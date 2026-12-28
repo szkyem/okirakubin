@@ -1,4 +1,4 @@
-const columns = ["発送予定日", "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先名称1", "お届け先電話番号", "品名", "配達希望時間帯"];
+const columns = ["発送予定日", "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先名称1", "お届け先電話番号", "品名", "配達希望時間帯", "ご依頼主郵便番号", "ご依頼主住所1", "ご依頼主住所2", "ご依頼主名称1", "ご依頼主電話番号"];
 const timeCodes = { "": "00", "指定なし": "00", "希望なし": "00", "午前中": "01", "12-14時": "12", "14-16時": "14", "16-18時": "16", "18-20時": "18", "19-21時": "19", "12:00-14:00": "12", "14:00-16:00": "14", "16:00-18:00": "16", "18:00-20:00": "18", "19:00-21:00": "19" };
 let encodingMap;
 function shiftJisMap() {
@@ -45,23 +45,29 @@ function checkLength(value, bytes, label) {
   if (encodeShiftJis(value).length > bytes) throw new Error(`${label}が全角${bytes / 2}文字相当を超えています。`);
   return value;
 }
-export function buildYupackExportRow({ destination, date, goods }) {
-  const dest = destination || {};
+function partyFields(value, label, sender = false) {
+  const dest = value || {};
   const postal = text(dest.postalCode || dest.zip).normalize("NFKC").replace(/[〒\s‐‑‒–—―−-]/g, "");
-  const name = text(dest.name || dest.recipientName || dest.senderName).replace(/\s*(?:様|御中|殿)$/, "");
+  const name = text(sender ? (dest.senderName || dest.recipientName || dest.name) : (dest.name || dest.recipientName || dest.senderName)).replace(/\s*(?:様|御中|殿)$/, "");
   const phoneText = text(dest.phone || dest.telephone || dest.phoneNumber).normalize("NFKC").replace(/[\s‐‑‒–—―−]/g, "-");
   const phone = /^-*$/.test(phoneText) ? "" : phoneText;
   const prefecture = text(dest.prefecture), street = text(dest.address || dest.address1), building = text(dest.building || dest.address2);
-  if (!/^\d{7}$/.test(postal)) throw new Error("お届け先郵便番号は半角数字7桁で入力してください。");
-  if (!name) throw new Error("お届け先氏名が不足しています。");
-  if (!street) throw new Error("お届け先住所が不足しています。");
-  if (phone && (!/^[\d-]{1,15}$/.test(phone) || !/\d/.test(phone))) throw new Error("お届け先電話番号は半角数字・ハイフン15文字以内で入力してください。");
+  if (!/^\d{7}$/.test(postal)) throw new Error(`${label}郵便番号は半角数字7桁で入力してください。`);
+  if (!name) throw new Error(`${label}氏名が不足しています。`);
+  if (!street) throw new Error(`${label}住所が不足しています。`);
+  if (phone && (!/^[\d-]{1,15}$/.test(phone) || !/\d/.test(phone))) throw new Error(`${label}電話番号は半角数字・ハイフン15文字以内で入力してください。`);
   const combined = prefecture && !street.startsWith(prefecture) ? prefecture + street : street;
   const address1 = fit(combined, 32);
   const remainder = combined.slice(address1.length);
   const address2 = [remainder, building].filter(Boolean).join(" ");
-  checkLength(address2, 32, "お届け先住所2");
-  checkLength(name, 32, "お届け先名称1");
+  checkLength(address2, 32, `${label}住所2`);
+  checkLength(name, 32, `${label}名称1`);
+  return [postal, address1, address2, name, phone];
+}
+export function buildYupackExportRow({ destination, origin, date, goods }) {
+  const dest = destination || {};
+  const recipient = partyFields(dest, "お届け先");
+  const sender = partyFields(origin, "ご依頼主", true);
   const productName = text(goods);
   if (!productName) throw new Error("品名を入力してください。");
   checkLength(productName, 30, "品名");
@@ -70,7 +76,7 @@ export function buildYupackExportRow({ destination, date, goods }) {
   const rawTime = text(dest.deliveryTime).normalize("NFKC");
   const time = Object.hasOwn(timeCodes, rawTime) ? timeCodes[rawTime] : ["00", "01", "12", "14", "16", "18", "19"].includes(rawTime) ? rawTime : "";
   if (!time) throw new Error("配達希望時間帯を確認してください。");
-  return [shippingDate, postal, address1, address2, name, phone, productName, time];
+  return [shippingDate, ...recipient, productName, time, ...sender];
 }
 export function suggestedYupackGoods(value) {
   return fit(text(value), 30);
