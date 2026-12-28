@@ -11,13 +11,13 @@ async function folderDatabase() {
   });
 }
 
-async function storedFolder(handle) {
+async function storedFolder(handle, key = folderKey) {
   const db = await folderDatabase();
   try {
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction(storeName, handle ? "readwrite" : "readonly");
       const store = transaction.objectStore(storeName);
-      const request = handle ? store.put(handle, folderKey) : store.get(folderKey);
+      const request = handle ? store.put(handle, key) : store.get(key);
       transaction.oncomplete = () => resolve(handle || request.result || null);
       transaction.onerror = () => reject(transaction.error || request.error);
       transaction.onabort = () => reject(transaction.error || new Error("フォルダ設定を保存できませんでした。"));
@@ -59,4 +59,42 @@ export async function latestCsvFile(handle) {
   }
   if (!latest) throw new Error("設定済みのフォルダにCSVファイルがありません。出力先を確認してください。");
   return latest;
+}
+
+const exportFolderKey = "yupack-import-output";
+
+export async function loadCsvExportFolder() {
+  return supportsCsvFolder() ? storedFolder(undefined, exportFolderKey) : null;
+}
+
+export async function chooseCsvExportFolder() {
+  if (!supportsCsvFolder()) throw new Error("このブラウザでは出力先フォルダの記憶に対応していません。");
+  const handle = await window.showDirectoryPicker({ id: "okirakubin-yupack-output", mode: "readwrite" });
+  const inputFolder = await loadCsvFolder();
+  if (inputFolder && await handle.isSameEntry(inputFolder)) throw new Error("追跡番号CSVの読み込み先とは異なる出力先フォルダを選択してください。");
+  await storedFolder(handle, exportFolderKey);
+  return handle;
+}
+
+export async function writeCsvExports(handle, files, confirmOverwrite) {
+  if (!handle) throw new Error("初回にCSV出力先フォルダを設定してください。");
+  const options = { mode: "readwrite" };
+  if (await handle.queryPermission(options) !== "granted" && await handle.requestPermission(options) !== "granted") {
+    throw new Error("CSV出力先フォルダへの書き込みを許可してください。");
+  }
+  const inputFolder = await loadCsvFolder();
+  if (inputFolder && await handle.isSameEntry(inputFolder)) throw new Error("追跡番号CSVの読み込み先とは異なる出力先フォルダを設定してください。");
+  const existing = [];
+  for (const file of files) {
+    try { await handle.getFileHandle(file.name); existing.push(file.name); }
+    catch (error) { if (error.name !== "NotFoundError") throw error; }
+  }
+  if (existing.length && !confirmOverwrite(existing)) return false;
+  for (const file of files) {
+    const entry = await handle.getFileHandle(file.name, { create: true });
+    const writable = await entry.createWritable();
+    try { await writable.write(file.bytes); await writable.close(); }
+    catch (error) { await writable.abort().catch(() => {}); throw error; }
+  }
+  return true;
 }

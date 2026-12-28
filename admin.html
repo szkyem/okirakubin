@@ -1394,6 +1394,8 @@
           <div class="shipping-sort-bar shipping-action-group">
             <strong>印刷</strong>
             <button id="shippingBatchPrint" class="secondary-btn" type="button">選択分の一覧を印刷</button>
+            <button id="shippingBatchYupackExportFolder" class="secondary-btn" type="button">CSV出力先を設定</button>
+            <button id="shippingBatchYupackExport" class="secondary-btn" type="button">選択分をゆうプリR用CSV出力</button><span id="shippingBatchYupackExportStatus" class="member-meta" aria-live="polite">出力先を確認中…</span>
             <button id="shippingBatchPrepareLabels" class="secondary-btn" type="button">選択分のラベルを仕分ける</button>
             <button id="shippingBatchRecreateLabels" class="secondary-btn" type="button">選択分の印刷用PDFを再作成</button>
             <button id="shippingBatchPrintLabels" class="secondary-btn" type="button">選択分のラベルを印刷</button>
@@ -1745,7 +1747,7 @@
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
     import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=3";
-    import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile } from "./yupack-csv-folder.js?v=1";
+    import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile, loadCsvExportFolder, chooseCsvExportFolder, writeCsvExports } from "./yupack-csv-folder.js?v=2";
     import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, airPacketAdjustment } from "./air-packet-receipt.js?v=1";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
@@ -1953,6 +1955,72 @@
       boxes.forEach((box) => { box.checked = select; });
     });
     document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
+    const yupackExportButton = document.getElementById("shippingBatchYupackExport");
+    const yupackExportFolderButton = document.getElementById("shippingBatchYupackExportFolder");
+    const yupackExportStatus = document.getElementById("shippingBatchYupackExportStatus");
+    let yupackExportFolder = null;
+    yupackExportFolderButton.disabled = !supportsCsvFolder();
+    const yupackExportFolderReady = loadCsvExportFolder().then((folder) => {
+      if (yupackExportFolder) return;
+      yupackExportFolder = folder;
+      yupackExportStatus.textContent = folder ? `出力先：${folder.name}` : supportsCsvFolder() ? "初回のみ出力先を設定してください。" : "ブラウザのダウンロード先に保存します。";
+    }).catch(() => { yupackExportStatus.textContent = "出力先を再設定してください。"; });
+    yupackExportFolderButton.addEventListener("click", async () => {
+      yupackExportFolderButton.disabled = yupackExportButton.disabled = true;
+      try {
+        yupackExportFolder = await chooseCsvExportFolder();
+        yupackExportStatus.textContent = `出力先：${yupackExportFolder.name}`;
+      } catch (error) { if (error.name !== "AbortError") reportLabelPrint(error.message || "出力先の設定に失敗しました。", true); }
+      finally { yupackExportFolderButton.disabled = !supportsCsvFolder(); yupackExportButton.disabled = false; }
+    });
+    yupackExportButton.addEventListener("click", exportSelectedYupackCsv);
+
+    async function exportSelectedYupackCsv(event) {
+      const selected = shippingBatchUnitsCache.filter((unit, index) => shippingBatchBody.querySelector(`[data-shipping-batch-check="${index}"]`)?.checked);
+      const domestic = selected.filter((unit) => shippingKey(unit.parent.shippingRequest) === "domestic");
+      if (!domestic.length) { reportLabelPrint("国内発送の商品を選択してください。", true); return; }
+      const button = event.currentTarget;
+      button.disabled = yupackExportFolderButton.disabled = true;
+      try {
+        await yupackExportFolderReady;
+        if (supportsCsvFolder() && !yupackExportFolder) throw new Error("CSV出力先を設定してください。");
+        const { buildYupackExportRow, createYupackExport, suggestedYupackGoods } = await import("./yupack-export.js?v=1");
+        const rowsByDate = new Map();
+        for (const unit of domestic) {
+          try {
+            const original = String(unit.displayNames || unit.parent.name || "").replace(/[\r\n\t]+/g, " ").trim();
+            let goods = suggestedYupackGoods(original);
+            if (goods !== original) {
+              goods = window.prompt(`${unit.displayNumberings}：品名が全角15文字相当を超えています。ゆうプリRで使用する具体的な品名を確認してください。`, goods);
+              if (goods === null) { reportLabelPrint("CSV出力をキャンセルしました。", true); return; }
+            }
+            const date = shippingSorting.workDate(unit);
+            if (!date) throw new Error("発送予定日を仕分けてから出力してください。");
+            if (!rowsByDate.has(date)) rowsByDate.set(date, []);
+            rowsByDate.get(date).push(buildYupackExportRow({ destination: unit.parent.shippingDestination, date, goods }));
+          } catch (error) { throw new Error(`${unit.displayNumberings}：${error.message || "入力内容を確認してください。"}`); }
+        }
+        const files = [...rowsByDate].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => ({ name: `${date.replace(/-/g, "")}.csv`, bytes: createYupackExport(rows) }));
+        if (yupackExportFolder) {
+          const saved = await writeCsvExports(yupackExportFolder, files, (names) => window.confirm(`${names.join("、")} は既に存在します。上書きしますか？`));
+          if (!saved) { reportLabelPrint("CSV出力をキャンセルしました。", true); return; }
+        } else {
+          for (const file of files) {
+            const url = URL.createObjectURL(new Blob([file.bytes], { type: "text/csv;charset=Shift_JIS" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = file.name;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+        }
+        reportLabelPrint(`ゆうプリR用CSVを${domestic.length}件出力しました（${files.map((file) => file.name).join("、")}）。${selected.length > domestic.length ? `国内発送以外の${selected.length - domestic.length}件は除外しました。` : ""}`);
+      } catch (error) { reportLabelPrint(error.message || "CSV出力に失敗しました。", true); }
+      finally { button.disabled = false; yupackExportFolderButton.disabled = !supportsCsvFolder(); }
+    }
+
     const shippingBatchScheduledDate = document.getElementById("shippingBatchScheduledDate");
     const shippingSorting = createShippingSorting({
       shippingKey,
