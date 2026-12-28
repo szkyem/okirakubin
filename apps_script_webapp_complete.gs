@@ -251,7 +251,7 @@ function handleCreateDriveFolder_(body) {
 
 function airReceiptFileDateMatches_(name, date) {
   var target = date.split("-").map(Number);
-  var pattern = /(?:^|[^0-9])((?:19|20)\d{2})(?:[-_.年 ](\d{1,2})[-_.月 ](\d{1,2})日?|([01]\d)([0-3]\d))(?=$|[^0-9])/g;
+  var pattern = /(?:^|[^0-9])((?:19|20)\d{2})(?:[-_.年 ](\d{1,2})[-_.月 ](\d{1,2})日?|[ _.-]?([01]\d)([0-3]\d))(?=$|[^0-9])/g;
   var normalized = String(name || "").normalize("NFKC");
   var match;
   while ((match = pattern.exec(normalized)) !== null) {
