@@ -1,5 +1,22 @@
-const columns = ["発送予定日", "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先名称1", "お届け先電話番号", "品名", "配達希望時間帯", "ご依頼主郵便番号", "ご依頼主住所1", "ご依頼主住所2", "ご依頼主名称1", "ご依頼主電話番号"];
-const timeCodes = { "": "00", "指定なし": "00", "希望なし": "00", "午前中": "01", "12-14時": "12", "14-16時": "14", "16-18時": "16", "18-20時": "18", "19-21時": "19", "12:00-14:00": "12", "14:00-16:00": "14", "16:00-18:00": "16", "18:00-20:00": "18", "19:00-21:00": "19" };
+const fixedFields = {
+  "郵便種別": "0",                         // ゆうパック
+  "元／着払／代引": "0",                   // 元払い
+  "送り状種別": "1100780",                // ゆうパックシート（A4・2宛分）
+  "重量ゆうパック区分": "0",
+  "お届け予定メール利用区分": "0",
+  "ご不在連絡メール利用区分": "0",
+  "お届け完了メール利用区分": "0",
+  "こわれもの区分": "1",
+  "逆さま厳禁区分": "1",
+  "下積み厳禁区分": "1",
+  "保冷種別": "0",
+  "ゆうパック複数個割引": "0",
+  "ゆうパック同一割引": "0",
+  "ご依頼主 集荷先と同一区分": "0"
+};
+const columns = ["発送予定日", "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先名称1", "お届け先電話番号", "品名", "配達希望時間帯", "ご依頼主郵便番号", "ご依頼主住所1", "ご依頼主住所2", "ご依頼主名称1", "ご依頼主電話番号", "配達希望日", ...Object.keys(fixedFields)];
+// Native ゆうプリR import codes from the Japan Post input/output interface specification.
+const timeCodes = { "": "00", "指定なし": "00", "希望なし": "00", "午前中": "51", "12-14時": "52", "14-16時": "53", "16-18時": "54", "18-20時": "55", "19-21時": "57", "12:00-14:00": "52", "14:00-16:00": "53", "16:00-18:00": "54", "18:00-20:00": "55", "19:00-21:00": "57", "00": "00", "01": "51", "12": "52", "14": "53", "16": "54", "18": "55", "19": "57", "51": "51", "52": "52", "53": "53", "54": "54", "55": "55", "57": "57" };
 let encodingMap;
 function shiftJisMap() {
   if (encodingMap) return encodingMap;
@@ -74,9 +91,12 @@ export function buildYupackExportRow({ destination, origin, date, goods }) {
   const shippingDate = text(date).replace(/-/g, "");
   if (shippingDate && !/^\d{8}$/.test(shippingDate)) throw new Error("発送予定日の形式が正しくありません。");
   const rawTime = text(dest.deliveryTime).normalize("NFKC");
-  const time = Object.hasOwn(timeCodes, rawTime) ? timeCodes[rawTime] : ["00", "01", "12", "14", "16", "18", "19"].includes(rawTime) ? rawTime : "";
+  const time = Object.hasOwn(timeCodes, rawTime) ? timeCodes[rawTime] : "";
   if (!time) throw new Error("配達希望時間帯を確認してください。");
-  return [shippingDate, ...recipient, productName, time, ...sender];
+  const deliveryDate = text(dest.deliveryDate).normalize("NFKC").replace(/[-/]/g, "");
+  if (deliveryDate && !/^\d{8}$/.test(deliveryDate)) throw new Error("配達希望日の形式が正しくありません。");
+  if (deliveryDate && shippingDate && deliveryDate < shippingDate) throw new Error("配達希望日が発送予定日より前になっています。");
+  return [shippingDate, ...recipient, productName, time, ...sender, deliveryDate, ...Object.values(fixedFields)];
 }
 export function suggestedYupackGoods(value) {
   return fit(text(value), 30);
