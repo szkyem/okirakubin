@@ -1984,7 +1984,7 @@
       try {
         await yupackExportFolderReady;
         if (supportsCsvFolder() && !yupackExportFolder) throw new Error("CSV出力先を設定してください。");
-        const { buildYupackExportRow, createYupackExport, suggestedYupackGoods } = await import("./yupack-export.js?v=4");
+        const { buildYupackExportRow, createYupackExport, suggestedYupackGoods } = await import("./yupack-export.js?v=5");
         const rowsByDate = new Map();
         for (const unit of domestic) {
           try {

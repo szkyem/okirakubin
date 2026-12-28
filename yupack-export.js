@@ -41,8 +41,7 @@ function shiftJisMap() {
 export function encodeShiftJis(text) {
   const map = shiftJisMap(), output = [];
   for (const char of String(text)) {
-    const bytes = map.get(char);
-    if (!bytes) throw new Error(`Shift-JISで表せない文字「${char}」があります。`);
+    const bytes = map.get(char) || [0x20];
     output.push(...bytes);
   }
   return Uint8Array.from(output);
