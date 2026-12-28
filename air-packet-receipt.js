@@ -82,3 +82,24 @@ export function airPacketAdjustment(number, amount, shippedDate, receipt, now, a
     receiptTotal: receipt.total, receiptCount: receipt.count, shippedDate,
     createdAt: previous?.createdAt || now, updatedAt: now, updatedBy: actor?.uid || "", updatedByEmail: actor?.email || "" };
 }
+
+export function combineAirPacketReceipts(sources) {
+  const entries = new Map(), owners = new Map(), files = new Set();
+  let count = 0, total = 0;
+  if (!sources.length) throw new Error("\u9818\u53ce\u66f8\u304c\u3042\u308a\u307e\u305b\u3093\u3002");
+  for (const source of sources) {
+    if (!source.memberUid || !source.fileId || files.has(source.fileId)) throw new Error(`\u9818\u53ce\u66f8\u306e\u91cd\u8907\u307e\u305f\u306f\u4f1a\u54e1\u8a2d\u5b9a\u3092\u78ba\u8a8d: ${source.name}`);
+    files.add(source.fileId);
+    let receipt;
+    try { receipt = parseAirPacketReceipt(source.text); }
+    catch (error) { throw new Error(`${source.name}: ${error.message}`); }
+    for (const [number, amount] of receipt.entries) {
+      if (entries.has(number)) throw new Error(`\u9818\u53ce\u66f8\u306e\u304a\u554f\u3044\u5408\u308f\u305b\u756a\u53f7\u304c\u91cd\u8907: ${number}`);
+      entries.set(number, amount);
+      owners.set(number, source.memberUid);
+    }
+    count += receipt.count;
+    total += receipt.total;
+  }
+  return { entries, owners, count, total };
+}

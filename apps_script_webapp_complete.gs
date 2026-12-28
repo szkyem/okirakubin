@@ -97,6 +97,10 @@ function routeAction_(body, requireToken) {
     return handleDiscordNotify_(body);
   }
 
+  if (action === "readAirReceiptFolder" && requireToken) {
+    return readAirReceiptFolder_(body);
+  }
+
   if (action === "ocrTrackingScreenshot") {
     return handleOcrTrackingScreenshot_(body);
   }
@@ -243,6 +247,74 @@ function handleCreateDriveFolder_(body) {
     folderUrl: folder.getUrl(),
     folderId: folder.getId()
   });
+}
+
+function airReceiptFileDateMatches_(name, date) {
+  var target = date.split("-").map(Number);
+  var pattern = /(?:^|[^0-9])((?:19|20)\d{2})(?:[-_.年 ](\d{1,2})[-_.月 ](\d{1,2})日?|([01]\d)([0-3]\d))(?=$|[^0-9])/g;
+  var normalized = String(name || "").normalize("NFKC");
+  var match;
+  while ((match = pattern.exec(normalized)) !== null) {
+    if (Number(match[1]) === target[0] && Number(match[2] || match[4]) === target[1] && Number(match[3] || match[5]) === target[2]) return true;
+  }
+  return false;
+}
+
+function readAirReceiptFolder_(body) {
+  var actorUid = String(body.actorUid || "");
+  var memberUid = String(body.memberUid || "");
+  var token = String(body.idToken || "");
+  var date = String(body.date || "");
+  var validKey = function (value) { return /^[A-Za-z0-9_-]{1,128}$/.test(value); };
+  if (!token || !validKey(actorUid) || !validKey(memberUid) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return json_({ ok: false, error: "Invalid receipt request." });
+  }
+  try {
+    var account = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDCBb3FK_mXoeWCCI2-BJlPIMPwwOxG-kI", {
+      method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: token }), muteHttpExceptions: true
+    });
+    var users = account.getResponseCode() === 200 ? JSON.parse(account.getContentText()).users || [] : [];
+    var base = "https://okirakubin-manager-default-rtdb.asia-southeast1.firebasedatabase.app/";
+    var read = function (path) {
+      var response = UrlFetchApp.fetch(base + path + ".json?auth=" + encodeURIComponent(token), { muteHttpExceptions: true });
+      return response.getResponseCode() === 200 ? JSON.parse(response.getContentText()) : null;
+    };
+    if (!users[0] || users[0].localId !== actorUid || !read("admins/" + actorUid)) {
+      return json_({ ok: false, error: "管理者権限を確認できませんでした。" });
+    }
+    var url = String(read("memberSettings/" + memberUid + "/airReceiptFolderUrl") || "").trim();
+    var folderId = /^https:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/[A-Za-z0-9_-]+(?:[/?#].*)?$/.test(url) ? extractFolderId_(url) : "";
+    if (!folderId) throw new Error("Receipt folder URL is unavailable.");
+    var resourceKey = url.match(/[?&]resourcekey=([A-Za-z0-9_-]+)/i);
+    var folder = resourceKey ? DriveApp.getFolderByIdAndResourceKey(folderId, resourceKey[1]) : DriveApp.getFolderById(folderId);
+    var files = folder.getFiles();
+    var matching = [];
+    while (files.hasNext()) {
+      var file = files.next();
+      if (!file.isTrashed() && airReceiptFileDateMatches_(file.getName(), date)) matching.push(file);
+    }
+    if (matching.length > 15) throw new Error("More than 15 dated receipts in the folder. Please check the filenames.");
+    var results = matching.map(function (file) {
+      var mime = file.getMimeType();
+      if (mime !== "application/pdf" && !/^image\/(jpeg|png|gif|bmp|webp)$/.test(mime)) throw new Error("Unsupported receipt file: " + file.getName());
+      if (file.getSize() <= 0 || file.getSize() > 10 * 1024 * 1024) throw new Error("Invalid receipt size: " + file.getName());
+      var tempId = "";
+      try {
+        var temp = createOcrGoogleDoc_(file.getBlob(), sanitizeName_(file.getName()));
+        tempId = temp.id;
+        var text = DocumentApp.openById(tempId).getBody().getText();
+        if (!String(text || "").trim()) throw new Error("Empty OCR text.");
+        return { fileId: file.getId(), name: file.getName(), text: text };
+      } catch (error) {
+        throw new Error(file.getName() + ": " + (error.message || String(error)));
+      } finally {
+        if (tempId) DriveApp.getFileById(tempId).setTrashed(true);
+      }
+    });
+    return json_({ ok: true, files: results });
+  } catch (error) {
+    return json_({ ok: false, error: error.message || String(error) });
+  }
 }
 
 function handleOcrTrackingScreenshot_(body) {

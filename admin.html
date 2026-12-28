@@ -1364,6 +1364,7 @@
         <h3>国際エアパケット領収書照合</h3>
         <div class="ocr-actions">
           <label>発送日 <input id="airReceiptDate" type="date"></label>
+          <button id="airReceiptDrive" class="primary-btn" type="button">Drive領収書を取得・照合</button>
           <label class="ocr-file">領収書の写真<input id="airReceiptFile" type="file" accept="image/*"></label>
           <button id="airReceiptOcr" class="secondary-btn" type="button">OCR読取</button>
           <button id="airReceiptMatch" class="primary-btn" type="button">領収書を照合</button>
@@ -1753,7 +1754,7 @@
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
     import { createShippingSorting, shippingCarrierName, shippingDropoffName } from "./shipping-sorting.js?v=4";
     import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile, loadCsvExportFolder, chooseCsvExportFolder, writeCsvExports } from "./yupack-csv-folder.js?v=2";
-    import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, airPacketAdjustment } from "./air-packet-receipt.js?v=1";
+    import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, combineAirPacketReceipts, airPacketAdjustment } from "./air-packet-receipt.js?v=2";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -2542,6 +2543,7 @@
             adminDisplayName: memberSettings.adminDisplayName || "",
             memberPreferences: memberSettings.memberPreferences || "",
             driveBaseUrl: memberSettings.driveBaseUrl || user.driveBaseUrl || "",
+            airReceiptFolderUrl: memberSettings.airReceiptFolderUrl || "",
             discordWebhookUrl: memberSettings.discordWebhookUrl || "",
             discordLabelWebhookUrl: memberSettings.discordLabelWebhookUrl || memberSettings.discordWebhookUrl || "",
             inspectionSheetUrl: memberSettings.inspectionSheetUrl || "",
@@ -4130,6 +4132,12 @@
     const airReceiptResult = document.getElementById("airReceiptResult");
     const airReceiptOcr = document.getElementById("airReceiptOcr");
     const airReceiptMatch = document.getElementById("airReceiptMatch");
+    const airReceiptDrive = document.getElementById("airReceiptDrive");
+    let driveReceiptBatch = null;
+    function setAirReceiptBusy(busy) {
+      airReceiptOcr.disabled = airReceiptMatch.disabled = airReceiptDrive.disabled = busy;
+      airReceiptDate.disabled = airReceiptFile.disabled = airReceiptText.disabled = busy;
+    }
     airReceiptDate.value = todayString();
     airReceiptDate.max = todayString();
 
@@ -4138,16 +4146,23 @@
       airReceiptMatches.clear();
       shippingBatchBody.querySelectorAll("[data-air-receipt-amount]").forEach((cell) => { cell.textContent = "送料立替金：領収書照合待ち"; });
     }
-    [airReceiptText, airReceiptFile, airReceiptDate].forEach((element) => element.addEventListener("input", () => {
+    [airReceiptFile, airReceiptDate].forEach((element) => element.addEventListener("input", () => {
+      if (driveReceiptBatch) airReceiptText.value = "";
+      driveReceiptBatch = null;
       resetAirReceipt();
       airReceiptResult.textContent = "領収書を照合してください。";
     }));
+    airReceiptText.addEventListener("input", () => {
+      resetAirReceipt();
+      airReceiptResult.textContent = "領収書を照合してください。";
+    });
 
     airReceiptOcr.addEventListener("click", async () => {
       const file = airReceiptFile.files[0];
       if (!file) { airReceiptResult.textContent = "領収書の写真を選択してください。"; return; }
+      driveReceiptBatch = null;
       resetAirReceipt();
-      airReceiptOcr.disabled = airReceiptMatch.disabled = true;
+      setAirReceiptBusy(true);
       airReceiptResult.textContent = "領収書を読み取り中…";
       try {
         const response = await requestYupackOcr(await fileToDataUrl(file), file);
@@ -4156,7 +4171,7 @@
         airReceiptResult.textContent = "OCR読取完了。領収書を照合してください。";
       } catch (error) {
         airReceiptResult.textContent = error.message || "領収書の読み取りに失敗しました。";
-      } finally { airReceiptOcr.disabled = airReceiptMatch.disabled = false; }
+      } finally { setAirReceiptBusy(false); }
     });
 
     function knownAirTracking(product) {
@@ -4197,14 +4212,60 @@
       return "";
     }
 
+    airReceiptDrive.addEventListener("click", async () => {
+      const date = airReceiptDate.value;
+      if (!date || date > todayString()) { airReceiptResult.textContent = "発送日を確認してください。"; return; }
+      const registered = [...membersCache, ...inactiveMembersCache].filter((member) => member.airReceiptFolderUrl).map((member) => [member.uid, member]);
+      driveReceiptBatch = null;
+      resetAirReceipt();
+      if (!registered.length) { airReceiptResult.textContent = "会員管理情報から領収書フォルダURLを登録してください。"; return; }
+      setAirReceiptBusy(true);
+      airReceiptText.value = "";
+      let ready = false;
+      try {
+        const idToken = await currentUser.getIdToken();
+        const sources = [], empty = [];
+        for (const [memberUid, settings] of registered) {
+          const name = settings.adminDisplayName || settings.managementNumber || findMember(memberUid)?.name || memberUid;
+          airReceiptResult.textContent = `${name}：${date} の領収書を取得中…`;
+          const result = await callGasJson("readAirReceiptFolder", { actorUid: currentUser.uid, idToken, memberUid, date }, { maxAttempts: 1, signal: AbortSignal.timeout(180000) });
+          if (!result?.ok || !Array.isArray(result.files)) throw new Error(`${name}：${result?.error || "領収書取得に失敗しました。"}`);
+          if (!result.files.length) empty.push(name);
+          for (const file of result.files) {
+            if (!/^[A-Za-z0-9_-]+$/.test(file.fileId || "")) throw new Error(`${name}：領収書ファイルを確認できません。`);
+            sources.push({ ...file, memberUid });
+          }
+        }
+        if (!sources.length) throw new Error(`${date} の領収書が見つかりません。ファイル名の日付を確認してください。`);
+        const text = sources.map((source, index) => `【領収書 ${index + 1}】${source.name}\n${source.text}`).join("\n\n");
+        airReceiptText.value = text;
+        driveReceiptBatch = { date, text, sources, empty };
+        ready = true;
+      } catch (error) {
+        airReceiptResult.textContent = error.message || "Drive領収書の取得に失敗しました。";
+      } finally { setAirReceiptBusy(false); }
+      if (ready) airReceiptMatch.click();
+    });
+
     airReceiptMatch.addEventListener("click", async () => {
       resetAirReceipt();
       const date = airReceiptDate.value;
       if (!date || date > todayString()) { airReceiptResult.textContent = "発送日を確認してください。"; return; }
       const text = airReceiptText.value;
-      airReceiptOcr.disabled = airReceiptMatch.disabled = true;
+      setAirReceiptBusy(true);
       try {
-        const receipt = parseAirPacketReceipt(text);
+        const batch = driveReceiptBatch?.date === date ? driveReceiptBatch : null;
+        let receipt;
+        if (batch) {
+          const sections = text.split(/^【領収書 (\d+)】[^\n]*\n/gm);
+          if (sections[0].trim() || sections.length !== 1 + batch.sources.length * 2
+            || batch.sources.some((source, index) => Number(sections[index * 2 + 1]) !== index + 1)) {
+            throw new Error("領収書の区切り行が変更されています。Driveから再取得してください。");
+          }
+          receipt = combineAirPacketReceipts(batch.sources.map((source, index) => ({ ...source, text: sections[index * 2 + 2] })));
+        } else {
+          receipt = parseAirPacketReceipt(text);
+        }
         const units = buildShippingBatchUnits().filter((unit) => isAirPacket(unit.parent));
         const visible = new Map(shippingBatchUnitsCache.map((unit, index) => [unit.id, index]));
         const identities = new Map();
@@ -4243,6 +4304,10 @@
           const candidates = identities.get(number) || [];
           if (candidates.length !== 1) { unresolved.push(`${number}：${candidates.length ? "複数商品に一致" : "対象商品が見つかりません"}`); continue; }
           const candidate = candidates[0];
+          const owner = receipt.owners?.get(number);
+          if (owner && owner !== (candidate.outside ? candidate.member.uid : candidate.unit.uid)) {
+            unresolved.push(`${number}：領収書フォルダの会員と商品が一致しません`); continue;
+          }
           if (candidate.outside) {
             if (candidate.adjustment && (candidate.adjustment.amount !== amount || candidate.adjustment.taxable !== false || candidate.adjustment.shippedDate !== date)) {
               unresolved.push(`${number}：登録済み立替金と領収書の金額・日付が異なります`); continue;
@@ -4272,11 +4337,11 @@
         if (covered === receipt.count) verifiedAirReceipt = { ...receipt, date };
         else resetAirReceipt();
         const matchedTotal = [...airReceiptMatches.values()].reduce((sum, item) => sum + item.amount, 0);
-        airReceiptResult.innerHTML = `<strong>領収書合計：${escapeHtml(receipt.count)}通・${yen(receipt.total)}円</strong><div>商品照合：${covered} / ${receipt.count}通（${verifiedAirReceipt ? "一致確認済み" : "未一致のため発送完了不可"}）</div><div>表示中の商品：${airReceiptMatches.size}件・${yen(matchedTotal)}円</div>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${unresolved.length || missing.length ? `<details open><summary>未照合・要確認</summary>${unresolved.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${missing.length ? `<div>ラベル番号未取得：${escapeHtml(missing.join("、"))}。元PDFを確認して追跡番号欄に入力してください。</div>` : ""}</details>` : ""}`;
+        airReceiptResult.innerHTML = `${batch ? `<div>Drive領収書：${batch.sources.length}ファイル${batch.empty.length ? `（該当日なし：${escapeHtml(batch.empty.join("、"))}）` : ""}</div><div>${batch.sources.map((source) => `<a href="https://drive.google.com/open?id=${escapeAttr(source.fileId)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)}</a>`).join(" ／ ")}</div>` : ""}<strong>領収書合計：${escapeHtml(receipt.count)}通・${yen(receipt.total)}円</strong><div>商品照合：${covered} / ${receipt.count}通（${verifiedAirReceipt ? "一致確認済み" : "未一致のため発送完了不可"}）</div><div>表示中の商品：${airReceiptMatches.size}件・${yen(matchedTotal)}円</div>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${unresolved.length || missing.length ? `<details open><summary>未照合・要確認</summary>${unresolved.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}${missing.length ? `<div>ラベル番号未取得：${escapeHtml(missing.join("、"))}。元PDFを確認して追跡番号欄に入力してください。</div>` : ""}</details>` : ""}`;
       } catch (error) {
         resetAirReceipt();
         airReceiptResult.textContent = error.message || "領収書照合に失敗しました。";
-      } finally { airReceiptOcr.disabled = airReceiptMatch.disabled = false; }
+      } finally { setAirReceiptBusy(false); }
     });
 
     async function verifiedAirAdjustment(unit, trackingNumber, status, size, now) {
@@ -5484,6 +5549,12 @@
             <input name="driveBaseUrl" value="${escapeAttr(member.driveBaseUrl || "")}" />
           </label>
 
+          <label class="full">
+            国際エアパケット領収書フォルダURL
+            <input name="airReceiptFolderUrl" type="url" value="${escapeAttr(member.airReceiptFolderUrl || "")}" placeholder="https://drive.google.com/drive/folders/..." />
+            <span class="form-note">利用する会員のみ登録してください。領収書のファイル名に発送日（例：2026-12-29）を入れてください。</span>
+          </label>
+
           <label>
             検品結果GSS URL
             <input name="inspectionSheetUrl" value="${escapeAttr(member.inspectionSheetUrl || "")}" placeholder="https://docs.google.com/spreadsheets/d/..." />
@@ -6003,6 +6074,11 @@
           const adminDisplayName = getFormValue(formData, "adminDisplayName");
           const memberPreferences = getFormValue(formData, "memberPreferences");
           const driveBaseUrl = getFormValue(formData, "driveBaseUrl");
+          const airReceiptFolderUrl = getFormValue(formData, "airReceiptFolderUrl").trim();
+          if (airReceiptFolderUrl && !/^https:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/[A-Za-z0-9_-]+(?:[/?#].*)?$/.test(airReceiptFolderUrl)) {
+            showError(appError, "国際エアパケット領収書フォルダのURLを確認してください。");
+            return;
+          }
           const discordWebhookUrl = getFormValue(formData, "discordWebhookUrl");
           const discordLabelWebhookUrl = getFormValue(formData, "discordLabelWebhookUrl");
           const inspectionSheetUrl = getFormValue(formData, "inspectionSheetUrl");
@@ -6021,6 +6097,7 @@
             [`memberSettings/${activeEdit.uid}/adminDisplayName`]: adminDisplayName,
             [`memberSettings/${activeEdit.uid}/memberPreferences`]: memberPreferences,
             [`memberSettings/${activeEdit.uid}/driveBaseUrl`]: driveBaseUrl,
+            [`memberSettings/${activeEdit.uid}/airReceiptFolderUrl`]: airReceiptFolderUrl,
             [`memberSettings/${activeEdit.uid}/discordWebhookUrl`]: discordWebhookUrl,
             [`memberSettings/${activeEdit.uid}/discordLabelWebhookUrl`]: discordLabelWebhookUrl,
             [`memberSettings/${activeEdit.uid}/inspectionSheetUrl`]: inspectionSheetUrl,
