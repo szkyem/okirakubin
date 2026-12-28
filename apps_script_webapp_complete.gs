@@ -260,6 +260,21 @@ function airReceiptFileDateMatches_(name, date) {
   return false;
 }
 
+function airReceiptOnlyText_(text) {
+  var raw = String(text || "").normalize("NFKC").replace(/\r/g, "").replace(/￥/g, "¥");
+  var title = /^[ \t]*領\s*収\s*書[ \t]*$/gm;
+  var headings = [];
+  var match;
+  while ((match = title.exec(raw)) !== null) headings.push(match.index);
+  if (!headings.length) throw new Error("領収書と記載されたページを読み取れませんでした。");
+  return headings.map(function (start, index) {
+    var section = raw.slice(start, index + 1 < headings.length ? headings[index + 1] : raw.length);
+    var end = /^\s*合[ \t]*計\s*¥?\s*(?:\d{1,3}(?:,\s*\d{3})+|\d+)(?:円)?(?=\s|$)/m.exec(section);
+    if (!end) throw new Error("領収書ページの合計金額を読み取れませんでした。");
+    return section.slice(0, end.index + end[0].length).trim();
+  }).join("\n\n");
+}
+
 function readAirReceiptFolder_(body) {
   var actorUid = String(body.actorUid || "");
   var memberUid = String(body.memberUid || "");
@@ -302,8 +317,7 @@ function readAirReceiptFolder_(body) {
       try {
         var temp = createOcrGoogleDoc_(file.getBlob(), sanitizeName_(file.getName()));
         tempId = temp.id;
-        var text = DocumentApp.openById(tempId).getBody().getText();
-        if (!String(text || "").trim()) throw new Error("Empty OCR text.");
+        var text = airReceiptOnlyText_(DocumentApp.openById(tempId).getBody().getText());
         return { fileId: file.getId(), name: file.getName(), text: text };
       } catch (error) {
         throw new Error(file.getName() + ": " + (error.message || String(error)));
