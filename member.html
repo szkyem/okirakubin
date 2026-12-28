@@ -675,12 +675,21 @@ textarea{min-height:62px;resize:vertical}
             </select>
             <p class="member-meta">ラベル発行時に「バッテリーあり」へチェックを入れたか、「あり」または「なし」を選択してください。</p>
           </div>
+          <div class="form-group full" id="prepaidLabelDropoffGroup" style="display:none;">
+            <label for="prepaidLabelDropoff">持ち込み先 <span class="required">必須</span></label>
+            <select id="prepaidLabelDropoff">
+              <option value="">選択してください</option>
+              <option value="post">郵便局</option>
+              <option value="seven">セブンイレブン</option>
+              <option value="family">ファミマ</option>
+            </select>
+          </div>
           <div class="form-group full">
-            <label>ラベル発送メモ <span class="required" id="labelMemoRequired">必須</span></label>
-            <textarea id="prepaidLabelMemo" required placeholder="発送場所を必ず指定してください。例：郵便局から発送 / セブンイレブンから発送 / ファミマから発送"></textarea>
+            <label>ラベル発送メモ（任意）</label>
+            <textarea id="prepaidLabelMemo" placeholder="必要な連絡事項がある場合に入力してください。"></textarea>
           </div>
         </div>
-        <p class="member-meta" id="prepaidLabelHelp" style="margin-bottom:12px;">画像本体はDiscordへ送信し、Google Driveへ7日間一時保存します。メモには、郵便局・セブンイレブン・ファミマなど、どこから発送すべきかを必ず入力してください。</p>
+        <p class="member-meta" id="prepaidLabelHelp" style="margin-bottom:12px;">画像本体はDiscordへ送信し、Google Driveへ7日間一時保存します。持ち込み先を選択してください。発送メモは任意です。</p>
       </div>
 
       <div id="labelAdjustmentSection" style="display:none;">
@@ -1960,6 +1969,7 @@ shippingForm.addEventListener("submit", async (event) => {
 
   const labelFile = document.getElementById("prepaidLabelFile")?.files?.[0] || null;
   const labelMemo = document.getElementById("prepaidLabelMemo")?.value.trim() || "";
+  const labelDropoff = isPrepaidLabel || isReturnLabel ? document.getElementById("prepaidLabelDropoff").value : "";
   const batteryLabelCheckValue = isInternationalLabel ? String(batteryLabelCheck?.value || "").trim() : "";
   if (isFileLabelRequest && !labelFile) {
     showShippingError("QRコード・バーコード・ラベル画像を選択してください。");
@@ -1974,8 +1984,8 @@ shippingForm.addEventListener("submit", async (event) => {
     batteryLabelCheck?.focus();
     return;
   }
-  if ((isPrepaidLabel || isReturnLabel) && !labelMemo) {
-    showShippingError("ラベル発送メモを入力してください。郵便局・セブンイレブン・ファミマなど、どこから発送すべきかを必ず指定してください。");
+  if ((isPrepaidLabel || isReturnLabel) && !["post", "seven", "family"].includes(labelDropoff)) {
+    showShippingError("持ち込み先（郵便局・セブンイレブン・ファミマ）を選択してください。");
     return;
   }
 
@@ -2036,6 +2046,7 @@ shippingForm.addEventListener("submit", async (event) => {
         prepaidLabelFileName: isFileLabelRequest ? labelFile.name || "" : "",
         prepaidPrintLabel: driveLabel,
         prepaidLabelMemo: isFileLabelRequest ? labelMemo : "",
+        prepaidLabelDropoff: labelDropoff,
         batteryLabelCheck: batteryLabelCheckValue,
         labelAdjustmentRequested: isInternationalLabelPlanned,
         prepaidLabelDiscordRequestId: driveLabel?.requestId || (isFileLabelRequest || isInternationalLabelPlanned
@@ -2068,6 +2079,7 @@ shippingForm.addEventListener("submit", async (event) => {
           labelDeliveryResult = await sendPrepaidLabelToDiscord({
             file: labelFile,
             memo: labelMemo,
+            dropoff: labelDropoff,
             requestType,
             pickupScheduledDate,
             batteryLabelCheck: batteryLabelCheckValue,
@@ -3468,21 +3480,19 @@ function updateShippingFormVisibility() {
     batteryLabelCheck.required = isInternationalLabel;
     if (!isInternationalLabel) batteryLabelCheck.value = "";
   }
+  const needsDropoff = isPrepaidLabel || isReturnLabel;
+  const dropoffGroup = document.getElementById("prepaidLabelDropoffGroup");
+  const dropoff = document.getElementById("prepaidLabelDropoff");
+  dropoffGroup.style.display = needsDropoff ? "" : "none";
+  dropoff.required = needsDropoff;
+  if (!needsDropoff) dropoff.value = "";
   const prepaidMemo = document.getElementById("prepaidLabelMemo");
-  const requiresLabelMemo = isPrepaidLabel || isReturnLabel;
-  if (prepaidMemo) {
-    prepaidMemo.required = requiresLabelMemo;
-    prepaidMemo.placeholder = isInternationalLabel
-      ? "必要な連絡事項がある場合に入力してください。"
-      : "発送場所を必ず指定してください。例：郵便局から発送 / セブンイレブンから発送 / ファミマから発送";
-  }
-  const labelMemoRequired = document.getElementById("labelMemoRequired");
-  if (labelMemoRequired) labelMemoRequired.style.display = requiresLabelMemo ? "" : "none";
+  if (prepaidMemo) prepaidMemo.required = false;
   const prepaidLabelHelp = document.getElementById("prepaidLabelHelp");
   if (prepaidLabelHelp) {
     prepaidLabelHelp.textContent = isInternationalLabel
       ? "PDFをGoogle Driveに保存してから発送依頼を作成します。発送メモは必要な場合のみ入力してください。"
-      : "画像本体はDiscordへ送信し、Google Driveへ7日間一時保存します。メモには、郵便局・セブンイレブン・ファミマなど、どこから発送すべきかを必ず入力してください。";
+      : "画像本体はDiscordへ送信し、Google Driveへ7日間一時保存します。持ち込み先を選択してください。発送メモは任意です。";
   }
 
   if (isInternationalRequest || isAddresslessRequest) {
@@ -4899,7 +4909,7 @@ async function confirmOverseasShippingRequest(selectedIds, label, updates) {
   }
 }
 
-async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupScheduledDate, batteryLabelCheck, selectedProducts, shipmentGroupNames, shipmentGroupNumberings, requestId }) {
+async function sendPrepaidLabelToDiscord({ file, memo, dropoff, requestType, pickupScheduledDate, batteryLabelCheck, selectedProducts, shipmentGroupNames, shipmentGroupNumberings, requestId }) {
   if (!GAS_WEB_APP_URL) throw new Error("GAS_WEB_APP_URLが未設定です。");
   const labelWebhookUrl = memberProfileCache.discordLabelWebhookUrl || memberProfileCache.discordWebhookUrl || "";
 
@@ -4911,6 +4921,7 @@ async function sendPrepaidLabelToDiscord({ file, memo, requestType, pickupSchedu
     `商品名：${shipmentGroupNames || "-"}`,
     ...(requestType === "海外発送" ? [`集荷予定日：${pickupScheduledDate || "-"}`] : []),
     ...(requestType === "海外発送" ? [`ラベル発行時「バッテリーあり」にチェックを入れたか：${batteryLabelCheck || "-"}`] : []),
+    ...(dropoff ? [`持ち込み先：${({post:"郵便局",seven:"セブンイレブン",family:"ファミマ"})[dropoff] || "-"}`] : []),
     `発送メモ：${memo || "-"}`
   ].join("\n");
 
@@ -5048,7 +5059,7 @@ function shippingDetailHtml(product) {
         <div class="detail-label">配達希望日</div><div>${escapeHtml(destination.deliveryDate || "-")}</div>
         <div class="detail-label">配達時間帯</div><div>${escapeHtml(destination.deliveryTime || "-")}</div>
         <div class="detail-label">備考</div><div>${escapeHtml(destination.note || "-")}</div>
-        ${isReturnLabel ? `<div class="detail-label">ラベル発送メモ</div><div>${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
+        ${isReturnLabel || product.shippingRequest === PREPAID_LABEL_REQUEST ? `<div class="detail-label">持ち込み先</div><div>${escapeHtml(({post:"郵便局",seven:"セブンイレブン",family:"ファミマ"})[product.prepaidLabelDropoff] || "-")}</div><div class="detail-label">ラベル発送メモ</div><div>${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
         ${isInternationalLabel ? `<div class="detail-label">ラベル発送メモ</div><div>${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
         ${isInternationalLabelPlanned ? `<div class="detail-label">Discord調整</div><div>依頼済み</div>` : ""}
       </div>

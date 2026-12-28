@@ -1178,6 +1178,14 @@
     .shipping-print-status.failed { background: #fff0d2; color: #6e3900; }
     .shipping-sort-panel [role="status"]:empty { display: none; }
     .shipping-sort-group th { background: #eef4f0; color: #000; }
+    .shipping-sort-major th { background: #d4e7dc; font-size: 16px; }
+    .shipping-sort-subgroup th { padding-left: 24px; }
+    .shipping-sort-group label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .shipping-sort-group input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; }
+    .shipping-sort-carrier.dropoff-post { background: #fbe3e3; }
+    .shipping-sort-carrier.dropoff-seven { background: #ffedba; }
+    .shipping-sort-carrier.dropoff-family { background: #d9f2da; }
+    .shipping-sort-carrier.dropoff-unknown { background: #eee; }
     .shipping-sort-carrier { display: inline-block; border-radius: 5px; padding: 3px 7px; color: #223d31; }
     .shipping-sort-carrier.air { background: #ffedba; }
     .shipping-sort-carrier.dhl { background: #dcecfb; }
@@ -1383,9 +1391,6 @@
       <div class="shipping-sort-panel">
         <nav id="shippingSortTabs" class="shipping-sort-bar" aria-label="発送の仕分け"></nav>
         <div class="shipping-action-groups">
-          <div class="shipping-sort-bar shipping-action-group">
-            <button id="shippingBatchSelectAll" class="secondary-btn" type="button">全選択 / 全解除</button>
-          </div>
           <div class="shipping-sort-bar shipping-action-group">
             <strong>仕分け</strong>
             <label>作業日 <input id="shippingSortDate" type="date"></label>
@@ -1746,7 +1751,7 @@
 
   <script type="module">
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
-    import { createShippingSorting, shippingCarrierName } from "./shipping-sorting.js?v=3";
+    import { createShippingSorting, shippingCarrierName, shippingDropoffName } from "./shipping-sorting.js?v=4";
     import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile, loadCsvExportFolder, chooseCsvExportFolder, writeCsvExports } from "./yupack-csv-folder.js?v=2";
     import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, airPacketAdjustment } from "./air-packet-receipt.js?v=1";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
@@ -1949,11 +1954,6 @@
     const ebayAdminSearchInput = document.getElementById("ebayAdminSearchInput");
     const ebayAdminListBody = document.getElementById("ebayAdminListBody");
     const shippingBatchBody = document.getElementById("shippingBatchBody");
-    document.getElementById("shippingBatchSelectAll").addEventListener("click", () => {
-      const boxes = [...shippingBatchBody.querySelectorAll("[data-shipping-batch-check]:enabled")];
-      const select = !boxes.every((box) => box.checked);
-      boxes.forEach((box) => { box.checked = select; });
-    });
     document.getElementById("shippingBatchPrint").addEventListener("click", printSelectedShippingBatch);
     const yupackExportButton = document.getElementById("shippingBatchYupackExport");
     const yupackExportFolderButton = document.getElementById("shippingBatchYupackExportFolder");
@@ -3495,6 +3495,7 @@
           </tr>
         `;
       }).join("");
+      shippingSorting.syncSelection();
       shippingSorting.refreshLocations();
     }
 
@@ -3916,7 +3917,7 @@
       `;
     }
 
-    function applyYupackOcrMatch(recordIndex) {
+    function applyYupackOcrMatch(recordIndex, sync = true) {
       const record = yupackOcrRecordsCache[recordIndex];
       if (!record || record.matchedIndex < 0) return;
 
@@ -3924,12 +3925,14 @@
       const checkInput = document.querySelector(`[data-shipping-batch-check="${record.matchedIndex}"]`);
       if (trackingInput) trackingInput.value = record.trackingNumber;
       if (checkInput) checkInput.checked = true;
+      if (sync) shippingSorting.syncSelection();
     }
 
     function applyAllYupackOcrMatches() {
       yupackOcrRecordsCache.forEach((record, index) => {
-        if (record.matchedIndex >= 0) applyYupackOcrMatch(index);
+        if (record.matchedIndex >= 0) applyYupackOcrMatch(index, false);
       });
+      shippingSorting.syncSelection();
     }
 
     async function copyYupackTrackingNumber(recordIndex) {
@@ -4110,6 +4113,7 @@
           count++;
           if (!shipment.date) unassignedCount++;
         }
+        shippingSorting.syncSelection();
         yupackCsvResult.innerHTML = `<div>${escapeHtml(file.name)}</div><strong>CSV照合結果 ${escapeHtml(count)} / ${escapeHtml(result.length)}件反映</strong><div>お問い合わせ番号取得：${escapeHtml(result.filter(({ record }) => /^\d{12}$/.test(record.number)).length)}件${unassignedCount ? `（未仕分けから反映：${escapeHtml(unassignedCount)}件）` : ""}</div><div>${escapeHtml(otherDates)}件の対象日外を除外${invalidDates ? `（日付不明 ${escapeHtml(invalidDates)}件）` : ""}</div>${failures.length ? `<details open><summary>要確認 ${escapeHtml(failures.length)}件</summary>${failures.map((failure) => `<div>${escapeHtml(failure)}</div>`).join("")}</details>` : ""}`;
       } catch (error) {
         yupackCsvResult.textContent = error.message || "CSV照合に失敗しました。";
@@ -4264,6 +4268,7 @@
           if (cell) cell.textContent = `送料立替金：${yen(amount)}円`;
           lines.push(`${unit.member.name}／${unit.displayNumberings}：${number}　${yen(amount)}円`);
         }
+        shippingSorting.syncSelection();
         if (covered === receipt.count) verifiedAirReceipt = { ...receipt, date };
         else resetAirReceipt();
         const matchedTotal = [...airReceiptMatches.values()].reduce((sum, item) => sum + item.amount, 0);
@@ -4516,6 +4521,7 @@
         "shipmentGroupNumberings",
         "prepaidLabelFileName",
         "prepaidLabelMemo",
+        "prepaidLabelDropoff",
         "batteryLabelCheck",
         "labelAdjustmentRequested",
         "prepaidLabelDiscordRequestId",
@@ -4648,8 +4654,8 @@
       if (shippingKey(product?.shippingRequest) === "return" && product?.returnMethod === "pickup") {
         return "集荷依頼";
       }
-      if (shippingKey(product?.shippingRequest) === "return" && product?.returnMethod === "label") {
-        return "QR・バーコード返品";
+      if (shippingKey(product?.shippingRequest) === "prepaidLabel" || (shippingKey(product?.shippingRequest) === "return" && product?.returnMethod === "label")) {
+        return shippingDropoffName(product);
       }
       if (shippingKey(product?.shippingRequest) === "international" && product?.internationalMethod === "label") {
         return "海外ラベル連絡";
@@ -5028,6 +5034,7 @@
         `商品名：${product.shipmentGroupNames || product.name || "-"}`,
         ...(isInternationalLabel ? [`集荷予定日：${product.pickupScheduledDate || "-"}`] : []),
         ...(isInternationalLabel ? [`ラベル発行時「バッテリーあり」にチェックを入れたか：${product.batteryLabelCheck || "-"}`] : []),
+        ...(shippingKey(product.shippingRequest) === "prepaidLabel" || (shippingKey(product.shippingRequest) === "return" && product.returnMethod === "label") ? [`持ち込み先：${shippingDropoffName(product)}`] : []),
         `発送メモ：${product.prepaidLabelMemo || "-"}`
       ].join("\n");
 
@@ -5121,7 +5128,7 @@
 
             ${isInternationalLabel ? `<div class="info-label">ラベル発行時「バッテリーあり」にチェックを入れたか</div><div class="info-value">${escapeHtml(product.batteryLabelCheck || "-")}</div>` : ""}
 
-            ${isReturnLabel ? `<div class="info-label">ラベル発送メモ</div><div class="info-value">${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
+            ${isReturnLabel || shippingKey(product.shippingRequest) === "prepaidLabel" ? `<div class="info-label">持ち込み先</div><div class="info-value">${escapeHtml(shippingDropoffName(product))}</div><div class="info-label">ラベル発送メモ</div><div class="info-value">${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
 
             ${isInternationalLabel ? `<div class="info-label">ラベル発送メモ</div><div class="info-value">${lineBreaks(product.prepaidLabelMemo || "-")}</div>` : ""}
 

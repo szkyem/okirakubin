@@ -1,5 +1,13 @@
 const carrierNames = { air: "国際エアパケット", dhl: "DHL", fedex: "FedEx" };
-const groups = ["発送", "集荷", "配送会社未指定"];
+const groups = ["QRコード", "国内", "海外", "集荷", "配送会社未指定"];
+const dropoffNames = { post: "郵便局", seven: "セブンイレブン", family: "ファミマ" };
+
+export function shippingDropoffName(product) {
+  if (Object.hasOwn(dropoffNames, product?.prepaidLabelDropoff || "")) return dropoffNames[product.prepaidLabelDropoff];
+  const memo = String(product?.prepaidLabelMemo || "");
+  const matches = ["郵便局", "セブンイレブン", "ファミマ"].filter((name) => name === "ファミマ" ? /ファミマ|ファミリーマート/.test(memo) : memo.includes(name));
+  return matches.length === 1 ? matches[0] : "持ち込み先未指定";
+}
 const tabs = ["未仕分け", "今日", "明日", "明後日", "それ以降", "予定日超過"];
 
 export function shippingCarrierName(product) {
@@ -38,10 +46,37 @@ export function createShippingSorting({ shippingKey, render, save, tbody, readLo
   let locationRefresh = 0;
   function group(unit) {
     const product = unit.parent;
-    if (shippingKey(product.shippingRequest) !== "international") return 0;
-    if (product.internationalCarrier === "air") return 0;
-    if (shippingCarrierName(product)) return 1;
-    return 2;
+    const kind = shippingKey(product.shippingRequest);
+    if (kind === "prepaidLabel" || (kind === "return" && product.returnMethod === "label")) return 0;
+    if (kind === "return" && product.returnMethod === "pickup") return 3;
+    if (kind !== "international") return 1;
+    if (product.internationalCarrier === "air") return 2;
+    if (shippingCarrierName(product)) return 3;
+    return 4;
+  }
+  function groupRows(key) {
+    return [...tbody.querySelectorAll("[data-shipping-batch-check]:enabled")].filter((box) => {
+      const unit = visible[Number(box.dataset.shippingBatchCheck)];
+      if (!unit) return false;
+      return key === "dropoff" ? group(unit) < 3 : String(group(unit)) === key;
+    });
+  }
+  function syncSelection() {
+    tbody.querySelectorAll("[data-shipping-group]").forEach((box) => {
+      const rows = groupRows(box.dataset.shippingGroup);
+      const count = rows.filter((row) => row.checked).length;
+      box.disabled = !rows.length;
+      box.checked = rows.length > 0 && count === rows.length;
+      box.indeterminate = count > 0 && count < rows.length;
+    });
+  }
+  tbody.addEventListener("change", (event) => {
+    const box = event.target;
+    if (box.matches("[data-shipping-group]")) groupRows(box.dataset.shippingGroup).forEach((row) => { row.checked = box.checked; });
+    if (box.matches("[data-shipping-group], [data-shipping-batch-check]")) syncSelection();
+  });
+  function groupHeading(key, name, columns, major = false) {
+    return `<tr class="shipping-sort-group ${major ? "shipping-sort-major" : "shipping-sort-subgroup"}"><th colspan="${columns}" scope="row"><label><input type="checkbox" data-shipping-group="${key}" aria-label="${name}を全選択・全解除"> ${name}</label></th></tr>`;
   }
   button.addEventListener("click", async () => {
     const today = todayInJapan();
@@ -131,15 +166,24 @@ export function createShippingSorting({ shippingKey, render, save, tbody, readLo
     },
     heading(unit, index, columnCount) {
       const id = group(unit);
-      return index === 0 || group(visible[index - 1]) !== id
-        ? '<tr class="shipping-sort-group"><th colspan="' + columnCount + '" scope="row">' + groups[id] + '</th></tr>' : "";
+      const previous = index > 0 ? group(visible[index - 1]) : -1;
+      if (previous === id) return "";
+      const major = id < 3 && (previous < 0 || previous >= 3) ? groupHeading("dropoff", "持ち込み発送", columnCount, true) : "";
+      return major + groupHeading(String(id), groups[id], columnCount, id >= 3);
     },
+    syncSelection,
     workDate(unit) { return scheduledDate(unit.parent); },
     destination(product, fallback) {
+      const kind = shippingKey(product.shippingRequest);
+      if (kind === "prepaidLabel" || (kind === "return" && product.returnMethod === "label")) {
+        const name = shippingDropoffName(product);
+        const css = name === "郵便局" ? "dropoff-post" : name === "セブンイレブン" ? "dropoff-seven" : name === "ファミマ" ? "dropoff-family" : "dropoff-unknown";
+        return `<span class="shipping-sort-carrier ${css}">${name}</span>`;
+      }
       const carrier = shippingCarrierName(product);
-      if (!carrier || shippingKey(product.shippingRequest) !== "international") return fallback;
-      const kind = product.internationalCarrier;
-      return '<span class="shipping-sort-carrier ' + kind + '">' + carrier + '</span>';
+      if (!carrier || kind !== "international") return fallback;
+      const carrierCode = product.internationalCarrier;
+      return '<span class="shipping-sort-carrier ' + carrierCode + '">' + carrier + '</span>';
     }
   };
 }
