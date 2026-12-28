@@ -67,6 +67,35 @@ function checkLength(value, bytes, label) {
   if (encodeShiftJis(value).length > bytes) throw new Error(`${label}が全角${bytes / 2}文字相当を超えています。`);
   return value;
 }
+function splitAddress(street, building, label) {
+  const maximum = 32;
+  const lines = [];
+  let remaining = [street, building].filter(Boolean).join(" ");
+  // Keep the separate building field on its own line whenever space permits.
+  if (building && encodeShiftJis(street).length <= maximum && encodeShiftJis(building).length <= maximum * 2) {
+    lines.push(street);
+    remaining = building;
+  }
+  while (remaining && lines.length < 3) {
+    const prefix = fit(remaining, maximum);
+    let line = prefix;
+    if (prefix.length < remaining.length) {
+      // Prefer the last whitespace boundary that still leaves room for the rest.
+      const boundary = prefix.search(/\s+\S*$/u);
+      if (boundary > 0) {
+        const tail = remaining.slice(boundary).trimStart();
+        if (encodeShiftJis(tail).length <= maximum * (2 - lines.length)) {
+          line = prefix.slice(0, boundary);
+        }
+      }
+    }
+    lines.push(line.trimEnd());
+    remaining = remaining.slice(line.length).trimStart();
+  }
+  if (remaining) throw new Error(`${label}住所が住所1〜3の合計上限（全角48文字相当）を超えています。`);
+  while (lines.length < 3) lines.push("");
+  return lines;
+}
 function partyFields(value, label, sender = false) {
   const dest = value || {};
   const postal = text(dest.postalCode || dest.zip).normalize("NFKC").replace(/[〒\s‐‑‒–—―−-]/g, "");
@@ -79,12 +108,9 @@ function partyFields(value, label, sender = false) {
   if (!street) throw new Error(`${label}住所が不足しています。`);
   if (phone && (!/^[\d-]{1,15}$/.test(phone) || !/\d/.test(phone))) throw new Error(`${label}電話番号は半角数字・ハイフン15文字以内で入力してください。`);
   const combined = prefecture && !street.startsWith(prefecture) ? prefecture + street : street;
-  const address1 = fit(combined, 32);
-  const remainder = combined.slice(address1.length);
-  const address2 = [remainder, building].filter(Boolean).join(" ");
-  checkLength(address2, 32, `${label}住所2`);
+  const addresses = splitAddress(combined, building, label);
   checkLength(name, 32, `${label}名称1`);
-  return [postal, address1, address2, "", name, "", phone];
+  return [postal, ...addresses, name, "", phone];
 }
 export function buildYupackExportRow({ destination, origin, date, goods }) {
   const dest = destination || {};
