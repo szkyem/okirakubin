@@ -49,11 +49,13 @@ export function buildYupackExportRow({ destination, date, goods }) {
   const dest = destination || {};
   const postal = text(dest.postalCode || dest.zip).normalize("NFKC").replace(/[〒\s‐‑‒–—―−-]/g, "");
   const name = text(dest.name || dest.recipientName || dest.senderName).replace(/\s*(?:様|御中|殿)$/, "");
-  const phone = text(dest.phone || dest.telephone || dest.phoneNumber).normalize("NFKC").replace(/[\s‐‑‒–—―−]/g, "-");
+  const phoneText = text(dest.phone || dest.telephone || dest.phoneNumber).normalize("NFKC").replace(/[\s‐‑‒–—―−]/g, "-");
+  const phone = /^-*$/.test(phoneText) ? "" : phoneText;
   const prefecture = text(dest.prefecture), street = text(dest.address || dest.address1), building = text(dest.building || dest.address2);
   if (!/^\d{7}$/.test(postal)) throw new Error("お届け先郵便番号は半角数字7桁で入力してください。");
-  if (!name || !street || !phone) throw new Error("お届け先氏名・住所・電話番号が不足しています。");
-  if (!/^[\d-]{1,15}$/.test(phone) || !/\d/.test(phone)) throw new Error("お届け先電話番号は半角数字・ハイフン15文字以内で入力してください。");
+  if (!name) throw new Error("お届け先氏名が不足しています。");
+  if (!street) throw new Error("お届け先住所が不足しています。");
+  if (phone && (!/^[\d-]{1,15}$/.test(phone) || !/\d/.test(phone))) throw new Error("お届け先電話番号は半角数字・ハイフン15文字以内で入力してください。");
   const combined = prefecture && !street.startsWith(prefecture) ? prefecture + street : street;
   const address1 = fit(combined, 32);
   const remainder = combined.slice(address1.length);
