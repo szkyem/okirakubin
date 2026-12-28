@@ -42,11 +42,11 @@ function yenNumber(value) {
 const receiptMoney = "(?:\\d{1,3}(?:,\\s*\\d{3})+|\\d+)";
 function receiptSections(text) {
   const raw = String(text || "").normalize("NFKC").replace(/\r/g, "").replace(/￥/g, "¥");
-  const headings = [...raw.matchAll(/^[ \t]*領\s*収\s*書[ \t]*$/gm)];
+  const headings = [...raw.matchAll(/^[ \t]*領\s*収\s*書(?:[ \t]+[^\n]*)?[ \t]*$/gm)];
   if (!headings.length) return [raw]; // Manual entry may omit the heading.
   return headings.map((heading, index) => {
     const section = raw.slice(heading.index, headings[index + 1]?.index ?? raw.length);
-    const end = new RegExp(`^\\s*合[ \\t]*計\\s*¥?\\s*${receiptMoney}(?:円)?(?=\\s|$)`, "m").exec(section);
+    const end = new RegExp(`^\\s*合\\s*計\\s*¥?\\s*${receiptMoney}(?:円)?(?=\\s|$)`, "m").exec(section);
     return end ? section.slice(0, end.index + end[0].length) : section;
   });
 }
@@ -59,28 +59,36 @@ export function auditAirPacketReceipt(text) {
   const entries = new Map(), groups = [], errors = [], trackingErrors = [];
   let count = 0, total = 0, calculatedCount = 0, calculatedTotal = 0;
   for (const raw of receiptSections(text)) {
-    const countMatch = raw.match(/郵便物引受合計通数\s*(\d+)\s*通/);
+    const countMatch = raw.match(/郵便物\s*引受\s*合計\s*通数\s*(\d+)\s*通/);
     const receiptCount = countMatch ? Number(countMatch[1]) : NaN;
-    const receiptTotal = receiptAmount(raw, "(?:^|\\n)\\s*合[ \\t]*計");
-    const nonTax = receiptAmount(raw, "非課税計");
+    const receiptTotal = receiptAmount(raw, "(?:^|\\n)\\s*合\\s*計");
+    const nonTax = receiptAmount(raw, "非\\s*課\\s*税\\s*計");
     const tax = receiptAmount(raw, "(?:^|\\n)\\s*課税計(?:\\s*\\(10%\\))?");
     count += receiptCount;
     total += receiptTotal;
     if (!Number.isSafeInteger(receiptCount) || receiptCount <= 0 || !Number.isSafeInteger(receiptTotal) || receiptTotal <= 0) errors.push("領収書の合計通数・合計金額を読み取れません。");
-    if (nonTax !== receiptTotal || tax !== 0) errors.push("領収書の非課税計・課税計と合計金額が一致しません。");
-    const detail = raw.split(/郵便物引受合計通数/)[0];
-    const starts = [...detail.matchAll(new RegExp(`@\\s*(${receiptMoney})(?:円)?(?=\\s|$)`, "g"))];
+    if (nonTax !== receiptTotal || (Number.isFinite(tax) && tax !== 0)) errors.push("領収書の非課税計・課税計と合計金額が一致しません。");
+    const detail = raw.split(/郵便物\s*引受\s*合計\s*通数/)[0];
+    const pricePattern = new RegExp(`(?:@|単\\s*価\\s*[:：]?)\\s*¥?\\s*(${receiptMoney})(?:円)?(?=\\s|$)`, "g");
+    const headers = [...detail.matchAll(/国際\s*エア\s*パケット(?:\s*第\s*\d+)?/g)];
+    const starts = headers.length ? headers : [...detail.matchAll(pricePattern)];
     if (!starts.length) errors.push("領収書の単価を読み取れません。");
     let pageCount = 0, pageTotal = 0;
     for (let index = 0; index < starts.length; index++) {
       const start = starts[index];
-      const amount = yenNumber(start[1]);
-      const block = detail.slice(start.index + start[0].length, starts[index + 1]?.index ?? detail.length);
-      const quantities = [...block.matchAll(/(?:^|\s)(\d+)\s*通(?=\s|$)/g)];
+      const block = detail.slice(start.index, starts[index + 1]?.index ?? detail.length);
+      const quantities = [...block.matchAll(/(\d+)\s*通(?!\s*数)/g)];
       const quantity = quantities.length === 1 ? Number(quantities[0][1]) : NaN;
-      const subtotal = receiptAmount(block, "小[ \\t]*計");
+      const marked = [...block.matchAll(pricePattern)];
+      const unlabeled = [...block.slice(0, quantities[0]?.index ?? block.length).matchAll(new RegExp(`^[ \\t]*¥?\\s*(${receiptMoney})(?:円)?[ \\t]*$`, "gm"))];
+      const amount = marked.length === 1 ? yenNumber(marked[0][1]) : marked.length === 0 && unlabeled.length === 1 ? yenNumber(unlabeled[0][1]) : NaN;
+      const printedSubtotal = receiptAmount(block, "小\\s*計");
+      const extended = receiptAmount(block, "\\d+\\s*通\\s*¥");
+      const subtotal = Number.isFinite(printedSubtotal) ? printedSubtotal : extended;
       const calculated = amount * quantity;
-      const valid = Number.isSafeInteger(amount) && amount > 0 && Number.isSafeInteger(quantity) && quantity > 0 && Number.isSafeInteger(subtotal) && subtotal === calculated;
+      const valid = Number.isSafeInteger(amount) && amount > 0 && Number.isSafeInteger(quantity) && quantity > 0 && Number.isSafeInteger(subtotal) && subtotal === calculated
+        && (!/小\s*計/.test(block) || Number.isFinite(printedSubtotal))
+        && (!Number.isFinite(extended) || extended === subtotal);
       groups.push({ amount, quantity, subtotal, calculated, valid });
       if (!valid) errors.push(`単価 ${Number.isFinite(amount) ? amount : "不明"} 円の通数・小計が一致しません。`);
       pageCount += quantity;
@@ -92,8 +100,8 @@ export function auditAirPacketReceipt(text) {
         else entries.set(number, amount);
       }
     }
-    calculatedCount += pageCount;
-    calculatedTotal += pageTotal;
+    calculatedCount += starts.length ? pageCount : NaN;
+    calculatedTotal += starts.length ? pageTotal : NaN;
     if (pageCount !== receiptCount || pageTotal !== receiptTotal) errors.push("各小計の合計・通数が領収書の合計と一致しません。");
   }
   if (entries.size !== count || [...entries.values()].reduce((sum, amount) => sum + amount, 0) !== total) trackingErrors.push("お問い合わせ番号の件数・金額が領収書の合計と一致しません。");

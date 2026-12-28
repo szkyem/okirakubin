@@ -262,17 +262,26 @@ function airReceiptFileDateMatches_(name, date) {
 
 function airReceiptOnlyText_(text) {
   var raw = String(text || "").normalize("NFKC").replace(/\r/g, "").replace(/￥/g, "¥");
-  var title = /^[ \t]*領\s*収\s*書[ \t]*$/gm;
-  var headings = [];
-  var match;
-  while ((match = title.exec(raw)) !== null) headings.push(match.index);
-  if (!headings.length) throw new Error("領収書と記載されたページを読み取れませんでした。");
-  return headings.map(function (start, index) {
-    var section = raw.slice(start, index + 1 < headings.length ? headings[index + 1] : raw.length);
-    var end = /^\s*合[ \t]*計\s*¥?\s*(?:\d{1,3}(?:,\s*\d{3})+|\d+)(?:円)?(?=\s|$)/m.exec(section);
-    if (!end) throw new Error("領収書ページの合計金額を読み取れませんでした。");
-    return section.slice(0, end.index + end[0].length).trim();
-  }).join("\n\n");
+  var receipts = [];
+  raw.split(/\f/).forEach(function (page) {
+    var title = /^[ \t]*領\s*収\s*書(?:[ \t]+[^\n]*)?[ \t]*$/gm;
+    var headings = [];
+    var match;
+    while ((match = title.exec(page)) !== null) headings.push(match.index);
+    if (!headings.length && /郵便物\s*引受\s*合計\s*通数/.test(page) && /非\s*課\s*税\s*計/.test(page)) headings.push(0);
+    headings.forEach(function (start, index) {
+      var section = page.slice(start, index + 1 < headings.length ? headings[index + 1] : page.length);
+      // A missing or malformed total still needs to reach the administrator for correction.
+      var end = /^\s*合\s*計\s*[¥\\]?\s*(?:\d{1,3}(?:,\s*\d{3})+|\d+)(?:円)?(?=\s|$)/m.exec(section);
+      var candidate = (end ? section.slice(0, end.index + end[0].length) : section).trim();
+      if (candidate) receipts.push(candidate);
+    });
+  });
+  if (!receipts.length) throw new Error("領収書と記載されたページを読み取れませんでした。");
+  var monetary = receipts.filter(function (section) {
+    return /国際\s*エア\s*パケット|郵便物\s*引受\s*合計\s*通数|非\s*課\s*税\s*計|小\s*計|@\s*\d/.test(section);
+  });
+  return (monetary.length ? monetary : receipts).join("\n\n");
 }
 
 function readAirReceiptFolder_(body) {

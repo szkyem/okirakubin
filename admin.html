@@ -1363,11 +1363,14 @@
         <hr>
         <h3>国際エアパケット領収書照合</h3>
         <div class="ocr-actions">
+          <label>取得対象会員 <select id="airReceiptMember"><option value="">会員を選択してください</option></select></label>
           <label>発送日 <input id="airReceiptDate" type="date"></label>
-          <button id="airReceiptDrive" class="primary-btn" type="button">Drive領収書を取得・照合</button>
+          <button id="airReceiptDrive" class="primary-btn" type="button" disabled>Driveから取得・自動照合</button>
+        </div>
+        <div class="ocr-actions">
           <label class="ocr-file">領収書の写真<input id="airReceiptFile" type="file" accept="image/*"></label>
-          <button id="airReceiptOcr" class="secondary-btn" type="button">OCR読取</button>
-          <button id="airReceiptMatch" class="primary-btn" type="button">領収書を照合</button>
+          <button id="airReceiptOcr" class="secondary-btn" type="button">写真からOCR読取</button>
+          <button id="airReceiptMatch" class="secondary-btn" type="button" disabled>入力済み内容を照合・再照合</button>
         </div>
         <textarea id="airReceiptText" class="ocr-textarea" placeholder="領収書のOCR結果（必要に応じて修正）"></textarea>
         <p class="form-note">お問い合わせ番号・単価・通数・合計・非課税計を確認し、送料立替金を課税対象外で登録します。</p>
@@ -1754,7 +1757,7 @@
     import { photoFolderCell, refreshPhotoFolders } from "./photo-folder-status.js";
     import { createShippingSorting, shippingCarrierName, shippingDropoffName } from "./shipping-sorting.js?v=4";
     import { supportsCsvFolder, loadCsvFolder, chooseCsvFolder, latestCsvFile, loadCsvExportFolder, chooseCsvExportFolder, writeCsvExports } from "./yupack-csv-folder.js?v=2";
-    import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, auditAirPacketReceipt, combineAirPacketReceipts, airPacketAdjustment } from "./air-packet-receipt.js?v=3";
+    import { AIR_PACKET_SIZE, AIR_PACKET_ADJUSTMENT_ID, isAirPacket, normalizeAirTracking, extractAirTrackingFromPdf, parseAirPacketReceipt, auditAirPacketReceipt, combineAirPacketReceipts, airPacketAdjustment } from "./air-packet-receipt.js?v=4";
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
     import {
       getAuth,
@@ -3433,6 +3436,7 @@
     }
 
     function renderShippingBatch() {
+      refreshAirReceiptMembers();
       shippingBatchUnitsCache = shippingSorting.filter(filterShippingBatchUnits(buildShippingBatchUnits()));
 
       if (!shippingBatchUnitsCache.length) {
@@ -4133,10 +4137,31 @@
     const airReceiptOcr = document.getElementById("airReceiptOcr");
     const airReceiptMatch = document.getElementById("airReceiptMatch");
     const airReceiptDrive = document.getElementById("airReceiptDrive");
+    const airReceiptMember = document.getElementById("airReceiptMember");
     let driveReceiptBatch = null;
+    let airReceiptBusy = false;
+    function receiptRegisteredMembers() {
+      return [...membersCache, ...inactiveMembersCache].filter((member) => member.airReceiptFolderUrl);
+    }
+    function refreshAirReceiptMembers() {
+      const select = document.getElementById("airReceiptMember");
+      if (!select) return;
+      const previous = select.value;
+      const members = receiptRegisteredMembers();
+      select.replaceChildren(new Option(members.length ? "会員を選択してください" : "登録済み会員なし", ""));
+      if (members.length) select.add(new Option("登録済み会員すべて", "all"));
+      for (const member of members) {
+        select.add(new Option([member.managementNumber, member.adminDisplayName || member.name].filter(Boolean).join("　"), member.uid));
+      }
+      if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+      airReceiptDrive.disabled = airReceiptBusy || !select.value;
+    }
     function setAirReceiptBusy(busy) {
-      airReceiptOcr.disabled = airReceiptMatch.disabled = airReceiptDrive.disabled = busy;
-      airReceiptDate.disabled = airReceiptFile.disabled = airReceiptText.disabled = busy;
+      airReceiptBusy = busy;
+      airReceiptOcr.disabled = busy;
+      airReceiptMatch.disabled = busy || !airReceiptText.value.trim();
+      airReceiptDrive.disabled = busy || !airReceiptMember.value;
+      airReceiptDate.disabled = airReceiptFile.disabled = airReceiptText.disabled = airReceiptMember.disabled = busy;
     }
     airReceiptDate.value = todayString();
     airReceiptDate.max = todayString();
@@ -4146,13 +4171,16 @@
       airReceiptMatches.clear();
       shippingBatchBody.querySelectorAll("[data-air-receipt-amount]").forEach((cell) => { cell.textContent = "送料立替金：領収書照合待ち"; });
     }
-    [airReceiptFile, airReceiptDate].forEach((element) => element.addEventListener("input", () => {
-      if (driveReceiptBatch) airReceiptText.value = "";
+    [airReceiptFile, airReceiptDate, airReceiptMember].forEach((element) => element.addEventListener("input", () => {
+      airReceiptText.value = "";
       driveReceiptBatch = null;
       resetAirReceipt();
-      airReceiptResult.textContent = "領収書を照合してください。";
+      airReceiptResult.textContent = "領収書を取得または照合してください。";
+      airReceiptDrive.disabled = airReceiptBusy || !airReceiptMember.value;
+      airReceiptMatch.disabled = true;
     }));
     airReceiptText.addEventListener("input", () => {
+      airReceiptMatch.disabled = airReceiptBusy || !airReceiptText.value.trim();
       resetAirReceipt();
       airReceiptResult.textContent = "領収書を照合してください。";
     });
@@ -4215,7 +4243,9 @@
     airReceiptDrive.addEventListener("click", async () => {
       const date = airReceiptDate.value;
       if (!date || date > todayString()) { airReceiptResult.textContent = "発送日を確認してください。"; return; }
-      const registered = [...membersCache, ...inactiveMembersCache].filter((member) => member.airReceiptFolderUrl).map((member) => [member.uid, member]);
+      const selected = airReceiptMember.value;
+      if (!selected) { airReceiptResult.textContent = "取得対象会員を選択してください。"; return; }
+      const registered = receiptRegisteredMembers().filter((member) => selected === "all" || member.uid === selected).map((member) => [member.uid, member]);
       driveReceiptBatch = null;
       resetAirReceipt();
       if (!registered.length) { airReceiptResult.textContent = "会員管理情報から領収書フォルダURLを登録してください。"; return; }
@@ -4262,6 +4292,7 @@
       const date = airReceiptDate.value;
       if (!date || date > todayString()) { airReceiptResult.textContent = "発送日を確認してください。"; return; }
       const text = airReceiptText.value;
+      if (!text.trim()) { airReceiptResult.textContent = "先にDriveから領収書を取得するか、写真のOCR読取を行ってください。"; return; }
       let amountAuditHtml = "";
       setAirReceiptBusy(true);
       try {
