@@ -14,7 +14,13 @@ const fixedFields = {
   "ゆうパック同一割引": "0",
   "ご依頼主 集荷先と同一区分": "0"
 };
-const columns = ["発送予定日", "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先名称1", "お届け先電話番号", "品名", "配達希望時間帯", "ご依頼主郵便番号", "ご依頼主住所1", "ご依頼主住所2", "ご依頼主名称1", "ご依頼主電話番号", "配達希望日", ...Object.keys(fixedFields), "お届け先名称2", "お届け先住所3", "ご依頼主名称2", "ご依頼主住所3"];
+const columns = [
+  "発送予定日",
+  "お届け先郵便番号", "お届け先住所1", "お届け先住所2", "お届け先住所3", "お届け先名称1", "お届け先名称2", "お届け先電話番号",
+  "ご依頼主郵便番号", "ご依頼主住所1", "ご依頼主住所2", "ご依頼主住所3", "ご依頼主名称1", "ご依頼主名称2", "ご依頼主電話番号",
+  "品名", "配達希望日", "配達希望時間帯",
+  ...Object.keys(fixedFields)
+];
 // Native ゆうプリR import codes from the Japan Post input/output interface specification.
 const timeCodes = { "": "00", "指定なし": "00", "希望なし": "00", "午前中": "51", "12-14時": "52", "14-16時": "53", "16-18時": "54", "18-20時": "55", "19-21時": "57", "12:00-14:00": "52", "14:00-16:00": "53", "16:00-18:00": "54", "18:00-20:00": "55", "19:00-21:00": "57", "00": "00", "01": "51", "12": "52", "14": "53", "16": "54", "18": "55", "19": "57", "51": "51", "52": "52", "53": "53", "54": "54", "55": "55", "57": "57" };
 let encodingMap;
@@ -78,7 +84,7 @@ function partyFields(value, label, sender = false) {
   const address2 = [remainder, building].filter(Boolean).join(" ");
   checkLength(address2, 32, `${label}住所2`);
   checkLength(name, 32, `${label}名称1`);
-  return [postal, address1, address2, name, phone];
+  return [postal, address1, address2, "", name, "", phone];
 }
 export function buildYupackExportRow({ destination, origin, date, goods }) {
   const dest = destination || {};
@@ -95,7 +101,7 @@ export function buildYupackExportRow({ destination, origin, date, goods }) {
   const deliveryDate = text(dest.deliveryDate).normalize("NFKC").replace(/[-/]/g, "");
   if (deliveryDate && !/^\d{8}$/.test(deliveryDate)) throw new Error("配達希望日の形式が正しくありません。");
   if (deliveryDate && shippingDate && deliveryDate < shippingDate) throw new Error("配達希望日が発送予定日より前になっています。");
-  return [shippingDate, ...recipient, productName, time, ...sender, deliveryDate, ...Object.values(fixedFields), "", "", "", ""];
+  return [shippingDate, ...recipient, ...sender, productName, deliveryDate, time, ...Object.values(fixedFields)];
 }
 export function suggestedYupackGoods(value) {
   return fit(text(value), 30);
