@@ -96,7 +96,7 @@ function splitAddress(street, building, label) {
   while (lines.length < 3) lines.push("");
   return lines;
 }
-function partyFields(value, label, sender = false) {
+function partyFields(value, label, sender = false, numberings = []) {
   const dest = value || {};
   const postal = text(dest.postalCode || dest.zip).normalize("NFKC").replace(/[〒\s‐‑‒–—―−-]/g, "");
   const name = text(sender ? (dest.senderName || dest.recipientName || dest.name) : (dest.name || dest.recipientName || dest.senderName)).replace(/\s*(?:様|御中|殿)$/, "");
@@ -110,12 +110,19 @@ function partyFields(value, label, sender = false) {
   const combined = prefecture && !street.startsWith(prefecture) ? prefecture + street : street;
   const addresses = splitAddress(combined, building, label);
   checkLength(name, 32, `${label}名称1`);
-  return [postal, ...addresses, name, "", phone];
+  const numbers = numberings.map(text).filter(Boolean);
+  const suffix = numbers.length ? `(${numbers.join(" / ")})` : "";
+  const fullName = name + suffix;
+  const name1 = encodeShiftJis(fullName).length <= 32 ? fullName
+    : encodeShiftJis(suffix).length <= 32 ? name : fit(fullName, 32);
+  const name2 = fullName.slice(name1.length);
+  checkLength(name2, 32, `${label}名称2`);
+  return [postal, ...addresses, name1, name2, phone];
 }
-export function buildYupackExportRow({ destination, origin, date, goods }) {
+export function buildYupackExportRow({ destination, origin, date, goods, numberings = [] }) {
   const dest = destination || {};
   const recipient = partyFields(dest, "お届け先");
-  const sender = partyFields(origin, "ご依頼主", true);
+  const sender = partyFields(origin, "ご依頼主", true, numberings);
   const productName = text(goods);
   if (!productName) throw new Error("品名を入力してください。");
   checkLength(productName, 30, "品名");
