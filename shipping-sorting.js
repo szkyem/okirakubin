@@ -34,7 +34,7 @@ function bucket(date, today) {
   return offset === -1 ? 4 : offset + 1;
 }
 
-export function createShippingSorting({ shippingKey, render, save, tbody, readLocation }) {
+export function createShippingSorting({ shippingKey, render, save, tbody, readLocation, afterAssign }) {
   const nav = document.getElementById("shippingSortTabs");
   const input = document.getElementById("shippingSortDate");
   const button = document.getElementById("shippingSortAssign");
@@ -103,6 +103,16 @@ export function createShippingSorting({ shippingKey, render, save, tbody, readLo
       active = bucket(date, todayInJapan());
       render();
       message.textContent = selected.length + "件を " + date + " に仕分けました。";
+      if (afterAssign) {
+        try {
+          const result = await afterAssign(selected);
+          if (result?.count || result?.failures?.length) {
+            message.textContent += ` 印刷用PDF：${result.count || 0}件作成${result.failures?.length ? `／未完了${result.failures.length}件` : ""}。`;
+          }
+        } catch (error) {
+          message.textContent += " 印刷用PDFの作成に失敗しました。再作成してください。";
+        }
+      }
     } catch {
       message.textContent = "仕分けを保存できませんでした。再読み込みしてからお試しください。";
     } finally {
