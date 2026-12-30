@@ -74,6 +74,13 @@ function receiptAmount(block, label) {
   const values = [...block.matchAll(expression)];
   return values.length === 1 ? yenNumber(values[0][1]) : NaN;
 }
+function receiptSubtotal(block) {
+  const forward = receiptAmount(block, "小\\s*計");
+  if (Number.isFinite(forward)) return forward;
+  // Drive OCR can emit the amount first and the subtotal caption on the next line.
+  const reversed = [...block.matchAll(new RegExp(`(?:^|\\n)[ \\t]*¥[ \\t]*(${receiptMoney})(?:円)?[ \\t]*(?:\\n[ \\t]*)?小\\s*計(?=\\s|$)`, "g"))];
+  return reversed.length === 1 ? yenNumber(reversed[0][1]) : NaN;
+}
 export function auditAirPacketReceipt(text, { knownNumbers = [], confirmedTotal = null } = {}) {
   const entries = new Map(), groups = [], errors = [], trackingErrors = [];
   let count = 0, total = 0, calculatedCount = 0, calculatedTotal = 0;
@@ -108,7 +115,7 @@ export function auditAirPacketReceipt(text, { knownNumbers = [], confirmedTotal 
       const marked = [...block.matchAll(pricePattern)];
       const unlabeled = [...block.slice(0, quantities[0]?.index ?? block.length).matchAll(new RegExp(`^[ \\t]*¥?\\s*(${receiptMoney})(?:円)?[ \\t]*$`, "gm"))];
       const readAmount = marked.length === 1 ? yenNumber(marked[0][1]) : marked.length === 0 && unlabeled.length === 1 ? yenNumber(unlabeled[0][1]) : NaN;
-      const printedSubtotal = receiptAmount(block, "小\\s*計");
+      const printedSubtotal = receiptSubtotal(block);
       const extended = receiptAmount(block, "\\d+\\s*通\\s*¥");
       const subtotal = Number.isFinite(printedSubtotal) ? printedSubtotal : extended;
       const derived = !Number.isFinite(readAmount) && marked.length <= 1 && unlabeled.length <= 1 && Number.isSafeInteger(quantity) && quantity > 0 && Number.isSafeInteger(subtotal) && subtotal > 0 && subtotal % quantity === 0;
